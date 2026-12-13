@@ -5,9 +5,6 @@ ad breaks swapped out of the stream, and channel points collected while you watc
 
 Plain Java, no Google TV or Leanback library, and small enough for a 2 GB TV.
 
-> LurkTV is an unofficial app. It is not made by, endorsed by or affiliated with Twitch.
-> See [Before you use it](#before-you-use-it).
-
 ## Features
 
 **Watching**
@@ -48,7 +45,18 @@ In the grids, **hold OK on a stream** to open that channel's page and past broad
 - An Android TV or Google TV device running Android 8.0 (API 26) or newer.
 - Tested on a Xiaomi Mi TV running Android 11 (Amlogic, 2 GB RAM).
 
-## Build and install
+## Download and install
+
+Get `LurkTV-<version>.apk` from the [Releases](../../releases) page, then install it on the TV in
+one of two ways:
+
+- **Over ADB:** turn on Developer options and USB or network debugging on the TV, then run
+  `adb connect <tv ip>:5555` and `adb install -r LurkTV-<version>.apk`.
+- **From a USB stick or the cloud:** use a file manager app on the TV and allow it to install unknown apps.
+
+Updates install over the previous version and keep your sign-in and settings.
+
+## Build from source
 
 You need JDK 17 and the Android SDK (platform 34, build-tools 34.0.0).
 
@@ -59,15 +67,25 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties   # or set ANDROID_HOME
 ./gradlew assembleDebug                                 # gradlew.bat on Windows
 ```
 
-Install it on the TV over ADB (turn on Developer options and USB or network debugging on the TV first):
+Install it on the TV over ADB:
 
 ```sh
 adb connect <tv ip>:5555
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-LurkTV then shows up on the TV's home screen. `./gradlew assembleRelease` gives a smaller, minified
-build. It is signed with the debug key, so use your own key if you share it.
+LurkTV then shows up on the TV's home screen.
+
+`./gradlew assembleRelease` gives the smaller, minified build that goes on the Releases page. It is
+signed with the key named in `keystore.properties` (next to `settings.gradle`, never committed), or
+with the debug key when that file is missing:
+
+```properties
+storeFile=/path/to/lurktv-release.jks
+storePassword=...
+keyAlias=lurktv
+keyPassword=...
+```
 
 ## How it works
 
@@ -99,13 +117,10 @@ While a live stream is open and you are signed in, the app does three things eve
 
 Nothing is sent when the player is closed.
 
-## Before you use it
+### Your login
 
-- **It is unofficial.** LurkTV uses Twitch's private APIs, which can change without notice and break the
-  app.
-- **Your login stays on the TV.** The sign-in token is kept in the app's private storage on the TV and
-  is sent only to Twitch. Sign out under Settings to remove it.
-- **Your own copy.** No APK is published here; build it yourself from this source.
+The sign-in token is kept in the app's private storage on the TV and is sent only to Twitch. Sign out
+under Settings to remove it.
 
 ## Project layout
 

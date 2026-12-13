@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+// Release signing key, kept out of the repo. keystore.properties (next to settings.gradle) holds
+// storeFile, storePassword, keyAlias and keyPassword. Without it, release builds use the debug key.
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
+
 android {
     namespace 'tv.lurk'
     compileSdk 34
@@ -14,13 +20,23 @@ android {
         versionName '0.1'
     }
 
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            release {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // Sideloaded over ADB for personal use: sign with the debug key.
-            signingConfig signingConfigs.debug
+            signingConfig keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
 
