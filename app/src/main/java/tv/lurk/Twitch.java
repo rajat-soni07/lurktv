@@ -91,6 +91,7 @@ public final class Twitch {
         if (signed) rb.header("Authorization", "OAuth " + Prefs.token());
         try (Response r = App.http().newCall(rb.build()).execute()) {
             String s = r.body() == null ? "" : r.body().string();
+            android.util.Log.i("Lurk", "gql " + r.code() + " " + s.substring(0, Math.min(300, s.length())));
             if (r.code() == 401 && signed) throw new IOException("Your Twitch login expired. Sign in again in Settings.");
             if (!r.isSuccessful()) throw new IOException("Twitch returned " + r.code());
             return s;
@@ -100,7 +101,14 @@ public final class Twitch {
     private static JSONObject unwrap(String s) throws IOException, JSONException {
         JSONObject o = new JSONObject(s);
         JSONObject data = o.optJSONObject("data");
-        if (data == null) {
+        JSONArray errors = o.optJSONArray("errors");
+        boolean allNull = data != null && errors != null && errors.length() > 0;
+        if (allNull) {
+            for (java.util.Iterator<String> it = data.keys(); it.hasNext(); ) {
+                if (!data.isNull(it.next())) { allNull = false; break; }
+            }
+        }
+        if (data == null || allNull) {
             JSONArray errs = o.optJSONArray("errors");
             String msg = errs != null && errs.length() > 0 ? errs.getJSONObject(0).optString("message") : o.optString("message", s);
             throw new IOException("Twitch: " + msg);
@@ -114,7 +122,7 @@ public final class Twitch {
             + "game { displayName } broadcaster { id login displayName profileImageURL(width: 70) }";
 
     public static List<Stream> followedLive() throws IOException {
-        JSONObject d = gql("query { currentUser { followedLiveUsers(first: 100) { edges { node { "
+        JSONObject d = gql("query { currentUser { followedLiveUsers(first: 50) { edges { node { "
                 + "id login displayName profileImageURL(width: 70) stream { id title viewersCount "
                 + "previewImageURL(width: 440, height: 248) game { displayName } } } } } } }", null, true);
         List<Stream> out = new ArrayList<>();
@@ -131,12 +139,12 @@ public final class Twitch {
     }
 
     public static List<Stream> topStreams() throws IOException {
-        JSONObject d = gql("query { streams(first: 60) { edges { node { " + STREAM_FIELDS + " } } } }", null, false);
+        JSONObject d = gql("query { streams(first: 30) { edges { node { " + STREAM_FIELDS + " } } } }", null, false);
         return streamEdges(d.optJSONObject("streams"));
     }
 
     public static List<Game> topGames() throws IOException {
-        JSONObject d = gql("query { games(first: 60) { edges { node { id name displayName "
+        JSONObject d = gql("query { games(first: 30) { edges { node { id name displayName "
                 + "boxArtURL(width: 188, height: 250) viewersCount } } } }", null, false);
         List<Game> out = new ArrayList<>();
         JSONArray edges = d.optJSONObject("games").optJSONArray("edges");
@@ -155,7 +163,7 @@ public final class Twitch {
 
     public static List<Stream> gameStreams(String gameName) throws IOException {
         try {
-            JSONObject d = gql("query($n: String!) { game(name: $n) { streams(first: 60) { edges { node { "
+            JSONObject d = gql("query($n: String!) { game(name: $n) { streams(first: 30) { edges { node { "
                     + STREAM_FIELDS + " } } } } }", new JSONObject().put("n", gameName), false);
             JSONObject g = d.optJSONObject("game");
             return g == null ? new ArrayList<>() : streamEdges(g.optJSONObject("streams"));
@@ -200,7 +208,7 @@ public final class Twitch {
 
     public static List<Video> videos(String login) throws IOException {
         try {
-            JSONObject d = gql("query($l: String!) { user(login: $l) { videos(first: 40, type: ARCHIVE, sort: TIME) { "
+            JSONObject d = gql("query($l: String!) { user(login: $l) { videos(first: 30, type: ARCHIVE, sort: TIME) { "
                     + "edges { node { id title lengthSeconds viewCount createdAt "
                     + "previewThumbnailURL(width: 440, height: 248) game { displayName } } } } } }",
                     new JSONObject().put("l", login), false);
