@@ -121,18 +121,56 @@ public final class Twitch {
     static final String STREAM_FIELDS = "id title viewersCount previewImageURL(width: 440, height: 248) "
             + "game { displayName } broadcaster { id login displayName profileImageURL(width: 70) }";
 
+    static final String FOLLOWS_HASH = "eecf815273d3d949e5cf0085cc5084cd8a1b5b7b6f7990cf43cb0beadf546907";
+
+    /**
+     * Live channels the signed-in user follows. Twitch refuses currentUser.followedLiveUsers for
+     * device-login tokens, so the follow list comes from the web app's persisted ChannelFollows
+     * query, and live status from an anonymous users(ids:) lookup in batches of 100.
+     */
     public static List<Stream> followedLive() throws IOException {
-        JSONObject d = gql("query { currentUser { followedLiveUsers(first: 50) { edges { node { "
-                + "id login displayName profileImageURL(width: 70) stream { id title viewersCount "
-                + "previewImageURL(width: 440, height: 248) game { displayName } } } } } } }", null, true);
+        if (!Prefs.loggedIn()) throw new IOException("Sign in under Settings to see who you follow.");
+        List<String> ids = new ArrayList<>();
+        String cursor = null;
+        try {
+            for (int page = 0; page < 20; page++) {
+                JSONObject vars = new JSONObject().put("limit", 100).put("order", "DESC");
+                if (cursor != null) vars.put("cursor", cursor);
+                JSONObject d = persisted("ChannelFollows", FOLLOWS_HASH, vars, true);
+                JSONObject user = d.optJSONObject("user");
+                JSONObject follows = user == null ? null : user.optJSONObject("follows");
+                if (follows == null) break;
+                JSONArray edges = follows.optJSONArray("edges");
+                for (int i = 0; edges != null && i < edges.length(); i++) {
+                    JSONObject e = edges.optJSONObject(i);
+                    JSONObject n = e.optJSONObject("node");
+                    if (n != null) ids.add(n.optString("id"));
+                    cursor = e.optString("cursor", null);
+                }
+                JSONObject pi = follows.optJSONObject("pageInfo");
+                if (pi == null || !pi.optBoolean("hasNextPage") || cursor == null) break;
+            }
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
         List<Stream> out = new ArrayList<>();
-        JSONObject cu = d.optJSONObject("currentUser");
-        if (cu == null) throw new IOException("Sign in under Settings to see who you follow.");
-        JSONArray edges = cu.optJSONObject("followedLiveUsers").optJSONArray("edges");
-        for (int i = 0; edges != null && i < edges.length(); i++) {
-            JSONObject u = edges.optJSONObject(i).optJSONObject("node");
-            if (u == null || u.optJSONObject("stream") == null) continue;
-            out.add(fromUser(u));
+        for (int i = 0; i < ids.size(); i += 100) {
+            JSONArray chunk = new JSONArray();
+            for (String id : ids.subList(i, Math.min(ids.size(), i + 100))) chunk.put(id);
+            JSONObject d;
+            try {
+                d = gql("query($ids: [ID!]) { users(ids: $ids) { id login displayName profileImageURL(width: 70) "
+                        + "stream { id title viewersCount previewImageURL(width: 440, height: 248) "
+                        + "game { displayName } } } }", new JSONObject().put("ids", chunk), false);
+            } catch (JSONException e) {
+                throw new IOException(e);
+            }
+            JSONArray users = d.optJSONArray("users");
+            for (int j = 0; users != null && j < users.length(); j++) {
+                JSONObject u = users.optJSONObject(j);
+                if (u == null || u.optJSONObject("stream") == null) continue;
+                out.add(fromUser(u));
+            }
         }
         out.sort((a, b) -> b.viewers - a.viewers);
         return out;

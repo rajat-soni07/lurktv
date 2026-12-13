@@ -190,7 +190,12 @@ public final class MainActivity extends Activity {
 
     private void focusContent() {
         if (section == SEARCH && adapter.getItemCount() == 0) { search.requestFocus(); return; }
-        if (section == SETTINGS) { if (settingsList.getChildCount() > 0) settingsList.getChildAt(0).requestFocus(); return; }
+        if (section == SETTINGS) {
+            for (int i = 0; i < settingsList.getChildCount(); i++) {
+                if (settingsList.getChildAt(i).isFocusable()) { settingsList.getChildAt(i).requestFocus(); break; }
+            }
+            return;
+        }
         grid.post(() -> {
             View first = layout.findViewByPosition(0);
             if (first != null) first.requestFocus();
