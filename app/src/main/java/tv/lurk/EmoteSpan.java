@@ -58,7 +58,15 @@ final class EmoteSpan extends ReplacementSpan {
         }
         int w = width();
         int t = top + (bottom - top - height) / 2;
-        drawable.setBounds((int) x + 2, t, (int) x + 2 + w, t + height);
+        // One drawable is shared by every copy of an emote. Animated ones are drawn by the render
+        // thread at the end of the frame with whatever bounds were set last, so bounds must stay
+        // fixed and each copy is positioned by moving the canvas instead.
+        if (drawable.getBounds().width() != w || drawable.getBounds().height() != height) {
+            drawable.setBounds(0, 0, w, height);
+        }
+        canvas.save();
+        canvas.translate(x + 2, t);
         drawable.draw(canvas);
+        canvas.restore();
     }
 }

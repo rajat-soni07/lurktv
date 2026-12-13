@@ -48,7 +48,7 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
 
     void applySize() {
         textSp = new float[]{13f, 16f, 20f}[Math.max(0, Math.min(2, Prefs.chatSize()))];
-        emoteHeight = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSp * 1.75f,
+        emoteHeight = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSp * 1.5f,
                 rv.getResources().getDisplayMetrics()));
         notifyDataSetChanged();
     }

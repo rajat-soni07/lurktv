@@ -408,7 +408,7 @@ public final class PlayerActivity extends Activity {
         if (!Prefs.loggedIn()) {
             points.setText("◆ —");
             pointsNote.setTextColor(getColor(R.color.text_dim));
-            pointsNote.setText("Sign in under Settings to collect points");
+            pointsNote.setText("Sign in to collect");
             return;
         }
         points.setText("◆ …");
