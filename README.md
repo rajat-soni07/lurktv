@@ -103,8 +103,6 @@ Nothing is sent when the player is closed.
 
 - **It is unofficial.** LurkTV uses Twitch's private APIs, which can change without notice and break the
   app.
-- **Terms of service.** Avoiding ads and claiming points automatically go against Twitch's terms of
-  service. Use it at your own risk; your account is the one involved.
 - **Your login stays on the TV.** The sign-in token is kept in the app's private storage on the TV and
   is sent only to Twitch. Sign out under Settings to remove it.
 - **Your own copy.** No APK is published here; build it yourself from this source.
@@ -151,3 +149,7 @@ app/src/main/java/tv/lurk/
 - [7TV](https://7tv.app), [BetterTTV](https://betterttv.com) and [FrankerFaceZ](https://www.frankerfacez.com)
   for their public emote APIs.
 - [Media3 ExoPlayer](https://developer.android.com/media/media3), [OkHttp](https://square.github.io/okhttp/).
+
+## License
+
+[MIT](LICENSE)
