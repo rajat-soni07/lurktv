@@ -62,8 +62,24 @@ public final class Prefs {
     public static int chatOpacity() { return p.getInt("chat_opacity", 60); }
     public static void setChatOpacity(int v) { p.edit().putInt("chat_opacity", v).apply(); }
 
+    /** Chat box width, percent of the screen. */
+    public static int chatWidth() { return p.getInt("chat_width", 25); }
+    public static void setChatWidth(int v) { p.edit().putInt("chat_width", v).apply(); }
+
+    /** Overlay chat height, percent of the screen, anchored to the bottom. */
+    public static int chatHeight() { return p.getInt("chat_height", 100); }
+    public static void setChatHeight(int v) { p.edit().putInt("chat_height", v).apply(); }
+
+    static int next(int v, int[] steps) {
+        for (int i = 0; i < steps.length; i++) if (steps[i] == v) return steps[(i + 1) % steps.length];
+        return steps[0];
+    }
+
+    public static final int[] WIDTHS = {20, 25, 30, 35, 40};
+    public static final int[] HEIGHTS = {100, 75, 50, 35};
+
     /** 0 small, 1 medium, 2 large. */
-    public static int chatSize() { return p.getInt("chat_size", 1); }
+    public static int chatSize() { return p.getInt("chat_size", 0); }
     public static void setChatSize(int v) { p.edit().putInt("chat_size", v).apply(); }
 
     public static boolean animatedEmotes() { return p.getBoolean("animated_emotes", true); }

@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private int section = -1;
     private String gameName;
     private int loadToken;
+    private boolean focusAfterLoad;
     private Runnable focusSelect;
 
     @Override
@@ -62,6 +63,13 @@ public final class MainActivity extends Activity {
                 focusSelect = () -> select(idx, false);
                 App.uiDelayed(focusSelect, 220);
             });
+            navItems[i].setOnKeyListener((v, code, e) -> {
+                if (code != KeyEvent.KEYCODE_DPAD_RIGHT || e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (focusSelect != null) App.cancelUi(focusSelect);
+                select(idx, false);
+                focusContent();
+                return true;
+            });
             navItems[i].setOnClickListener(v -> {
                 select(idx, false);
                 focusContent();
@@ -73,6 +81,13 @@ public final class MainActivity extends Activity {
         grid.setLayoutManager(layout);
         grid.setAdapter(adapter);
         grid.setItemAnimator(null);
+        // The emoji font arrives a moment after start; redraw titles once it has.
+        try {
+            androidx.emoji2.text.EmojiCompat.get().registerInitCallback(new androidx.emoji2.text.EmojiCompat.InitCallback() {
+                @Override public void onInitialized() { adapter.notifyDataSetChanged(); }
+            });
+        } catch (IllegalStateException ignored) {
+        }
 
         search.setOnEditorActionListener((v, actionId, e) -> {
             boolean go = actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE
@@ -84,7 +99,7 @@ public final class MainActivity extends Activity {
 
         int start = Prefs.loggedIn() ? FOLLOWING : LIVE;
         section = start;
-        navItems[start].requestFocus();
+        navItems[start].post(() -> navItems[start].requestFocus());
     }
 
     @Override
@@ -162,6 +177,8 @@ public final class MainActivity extends Activity {
                 grid.scrollToPosition(0);
                 if (ferr != null) showEmpty(ferr);
                 else if (fin.isEmpty()) showEmpty(emptyText);
+                if (focusAfterLoad && !fin.isEmpty()) focusContent();
+                focusAfterLoad = false;
             });
         });
     }
@@ -172,7 +189,7 @@ public final class MainActivity extends Activity {
     }
 
     private void focusContent() {
-        if (section == SEARCH) { search.requestFocus(); return; }
+        if (section == SEARCH && adapter.getItemCount() == 0) { search.requestFocus(); return; }
         if (section == SETTINGS) { if (settingsList.getChildCount() > 0) settingsList.getChildAt(0).requestFocus(); return; }
         grid.post(() -> {
             View first = layout.findViewByPosition(0);
@@ -185,8 +202,8 @@ public final class MainActivity extends Activity {
         if (q.isEmpty()) return;
         InputMethodManager imm = getSystemService(InputMethodManager.class);
         if (imm != null) imm.hideSoftInputFromWindow(search.getWindowToken(), 0);
+        focusAfterLoad = true;
         load(() -> Twitch.search(q), 4, "No channel called \"" + q + "\".");
-        grid.postDelayed(this::focusContent, 600);
     }
 
     // ---- Opening things ----
@@ -246,6 +263,8 @@ public final class MainActivity extends Activity {
         header("Playback");
         row("Ad handling", Prefs.adBlock() ? "On: pick ad-free copies, hide mid-rolls" : "Off",
                 v -> { Prefs.setAdBlock(!Prefs.adBlock()); buildSettings(); });
+        row("Default quality", Prefs.quality() == 0 ? "Auto" : Prefs.quality() + "p",
+                v -> { Prefs.setQuality(Prefs.next(Prefs.quality(), new int[]{0, 1080, 720, 480})); buildSettings(); });
         row("Playlist proxy", Prefs.proxy().isEmpty() ? "None" : Prefs.proxy(), v -> editProxy());
         header("Channel points");
         row("Auto-claim bonus points", Prefs.autoClaim() ? "On" : "Off",
@@ -253,6 +272,10 @@ public final class MainActivity extends Activity {
         header("Chat");
         row("Chat when a stream opens", new String[]{"Off", "Overlay", "Side panel"}[Prefs.chatMode()],
                 v -> { Prefs.setChatMode((Prefs.chatMode() + 1) % 3); buildSettings(); });
+        row("Chat width", Prefs.chatWidth() + "% of the screen",
+                v -> { Prefs.setChatWidth(Prefs.next(Prefs.chatWidth(), Prefs.WIDTHS)); buildSettings(); });
+        row("Overlay chat height", Prefs.chatHeight() == 100 ? "Full" : Prefs.chatHeight() + "%",
+                v -> { Prefs.setChatHeight(Prefs.next(Prefs.chatHeight(), Prefs.HEIGHTS)); buildSettings(); });
         row("Overlay opacity", Prefs.chatOpacity() + "%",
                 v -> { Prefs.setChatOpacity(Prefs.chatOpacity() >= 100 ? 20 : Prefs.chatOpacity() + 20); buildSettings(); });
         row("Text size", new String[]{"Small", "Medium", "Large"}[Prefs.chatSize()],

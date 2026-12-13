@@ -92,6 +92,11 @@ public final class PlayerActivity extends Activity {
     private boolean longPress;
     private boolean qualityApplied;
     private boolean stopped;
+    /** Sticky Auto: the quality Auto settled on, or null while still measuring. */
+    private Quality autoQuality;
+    private boolean wasReady;
+    private long lastQualityChange;
+    private final Runnable autoPick = this::autoPick;
 
     // Seeking
     private long pendingSeek = -1;
@@ -146,8 +151,6 @@ public final class PlayerActivity extends Activity {
         menu = findViewById(R.id.menu);
         toast = findViewById(R.id.toast);
 
-        chatWidth = (int) (getResources().getDisplayMetrics().widthPixels * 0.30f);
-        chatPanel.getLayoutParams().width = chatWidth;
 
         setupPlayer();
         if (isVod) {
@@ -174,13 +177,36 @@ public final class PlayerActivity extends Activity {
                 .setReadTimeoutMs(15_000);
         AdWatchDataSource.Factory ds = new AdWatchDataSource.Factory(http, has -> App.ui(() -> onAds(has)));
         sourceFactory = new HlsMediaSource.Factory(ds).setAllowChunklessPreparation(true);
-        player = new ExoPlayer.Builder(this).build();
+        // Calmer quality switching: go up only after 20 s of steady bandwidth, keep a 40% margin so a stream on the edge does not flap.
+        androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector =
+                new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,
+                        new androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(
+                                20_000, 25_000, 25_000, 0.6f));
+        player = new ExoPlayer.Builder(this)
+                .setTrackSelector(selector)
+                // Start near 720p instead of 480p; sticky Auto then settles on the right level.
+                .setBandwidthMeter(new androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this)
+                        .setInitialBitrateEstimate(7_000_000).build())
+                .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(15_000, 40_000, 1_500, 3_000)
+                        .build())
+                .build();
+        player.addAnalyticsListener(new Diagnostics());
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
                 loading.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
-                if (state == Player.STATE_READY) retries = 0;
+                if (state == Player.STATE_READY) {
+                    retries = 0;
+                    if (!wasReady && Prefs.quality() == 0) {
+                        App.cancelUi(autoPick);
+                        App.uiDelayed(autoPick, 10_000);
+                    }
+                    wasReady = true;
+                }
+                if (state == Player.STATE_BUFFERING && wasReady && autoQuality != null
+                        && System.currentTimeMillis() - lastQualityChange > 8000) stepDown(); // a switch rebuffers by itself
                 if (state == Player.STATE_ENDED && isVod) {
                     Prefs.setVodPosition(vodId, 0);
                     finish();
@@ -244,7 +270,13 @@ public final class PlayerActivity extends Activity {
 
     private void play(String url) {
         if (isFinishing()) return;
-        player.setMediaSource(sourceFactory.createMediaSource(MediaItem.fromUri(url)));
+        // Sit 10 s behind live (Twitch's own player is closer, but this TV's Wi-Fi needs the cushion).
+        MediaItem item = new MediaItem.Builder().setUri(url)
+                .setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(10_000).setMinOffsetMs(6_000).setMaxOffsetMs(30_000).build())
+                .build();
+        lastQualityChange = System.currentTimeMillis();
+        player.setMediaSource(sourceFactory.createMediaSource(item));
         player.prepare();
         player.play();
     }
@@ -342,6 +374,14 @@ public final class PlayerActivity extends Activity {
     }
 
     private void applyChatMode() {
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        chatWidth = sw * Prefs.chatWidth() / 100;
+        FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) chatPanel.getLayoutParams();
+        cp.width = chatWidth;
+        cp.height = chatMode == Prefs.CHAT_OVERLAY ? sh * Prefs.chatHeight() / 100 : ViewGroup.LayoutParams.MATCH_PARENT;
+        cp.gravity = Gravity.END | Gravity.BOTTOM;
+        chatPanel.setLayoutParams(cp);
         FrameLayout.LayoutParams pv = (FrameLayout.LayoutParams) playerView.getLayoutParams();
         FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) info.getLayoutParams();
         FrameLayout.LayoutParams ac = (FrameLayout.LayoutParams) adCover.getLayoutParams();
@@ -364,8 +404,13 @@ public final class PlayerActivity extends Activity {
     // ---- Channel points ----
 
     private void setupPoints() {
-        if (!Prefs.loggedIn()) return;
         pointsBar.setVisibility(View.VISIBLE);
+        if (!Prefs.loggedIn()) {
+            points.setText("◆ —");
+            pointsNote.setTextColor(getColor(R.color.text_dim));
+            pointsNote.setText("Sign in under Settings to collect points");
+            return;
+        }
         points.setText("◆ …");
         pointsNote.setText(Prefs.autoClaim() ? "auto-claim on" : "");
         pointsNote.setTextColor(getColor(R.color.text_dim));
@@ -390,15 +435,14 @@ public final class PlayerActivity extends Activity {
     // ---- Info bar and seek ----
 
     private void showInfo() {
-        infoTitle.setText(title);
+        infoTitle.setText(Emojis.of(title));
         if (isVod) {
             infoSub.setText(name);
         } else {
             StringBuilder s = new StringBuilder(name == null ? login : name);
             if (game != null && !game.isEmpty()) s.append(" · ").append(game);
             if (viewers > 0) s.append(" · ").append(Util.count(viewers)).append(" watching");
-            Quality q = currentQuality();
-            s.append(" · ").append(q == null ? "Auto" : q.label);
+            s.append(" · ").append(qualityLabel());
             infoSub.setText(s);
         }
         info.setVisibility(View.VISIBLE);
@@ -437,6 +481,7 @@ public final class PlayerActivity extends Activity {
         long base = pendingSeek >= 0 ? pendingSeek : player.getCurrentPosition();
         pendingSeek = Math.max(0, Math.min(dur - 1000, base + dir * step));
         App.cancelUi(commitSeek);
+        App.cancelUi(autoPick);
         App.uiDelayed(commitSeek, 700);
         showInfo();
     }
@@ -518,7 +563,7 @@ public final class PlayerActivity extends Activity {
 
     private static final class Quality {
         androidx.media3.common.TrackGroup group;
-        int index, height;
+        int index, height, bitrate;
         String label;
     }
 
@@ -533,12 +578,19 @@ public final class PlayerActivity extends Activity {
                 q.group = g.getMediaTrackGroup();
                 q.index = i;
                 q.height = f.height;
+                q.bitrate = f.bitrate > 0 ? f.bitrate : f.averageBitrate;
                 q.label = f.height + "p" + (f.frameRate >= 49 ? "60" : "");
                 out.add(q);
             }
         }
         out.sort((a, b) -> b.height - a.height);
         return out;
+    }
+
+    private String qualityLabel() {
+        if (autoQuality != null) return "Auto (" + autoQuality.label + ")";
+        Quality q = currentQuality();
+        return q == null ? "Auto" : q.label;
     }
 
     private Quality currentQuality() {
@@ -551,21 +603,60 @@ public final class PlayerActivity extends Activity {
     }
 
     private void applyQuality(Quality q) {
+        autoQuality = null;
         if (q == null) {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
             Prefs.setQuality(0);
+            App.cancelUi(autoPick);
+            App.uiDelayed(autoPick, 10_000);
         } else {
+            lastQualityChange = System.currentTimeMillis();
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .setOverrideForType(new TrackSelectionOverride(q.group, q.index)).build());
             Prefs.setQuality(q.height);
         }
     }
 
+    /** Picks the best quality the measured bandwidth carries with 40% headroom, and holds it. */
+    private void autoPick() {
+        if (Prefs.quality() != 0 || isFinishing()) return;
+        List<Quality> qs = qualities();
+        if (qs.isEmpty() || Diagnostics.bitrate <= 0) return;
+        long budget = (long) (Diagnostics.bitrate * 0.6);
+        Quality pick = qs.get(qs.size() - 1);
+        for (Quality q : qs) {
+            if (q.bitrate > 0 && q.bitrate <= budget) { pick = q; break; }
+        }
+        setAuto(pick);
+    }
+
+    /** A stall while on sticky Auto: one step down. */
+    private void stepDown() {
+        List<Quality> qs = qualities();
+        Quality cur = findSame(qs, autoQuality);
+        int i = cur == null ? -1 : qs.indexOf(cur);
+        if (i >= 0 && i + 1 < qs.size()) {
+            setAuto(qs.get(i + 1));
+            showToast("Stream stalled, dropping to " + autoQuality.label);
+        }
+    }
+
+    private void setAuto(Quality q) {
+        if (autoQuality != null && findSame(qualities(), autoQuality) != null
+                && autoQuality.group == q.group && autoQuality.index == q.index) return;
+        autoQuality = q;
+        lastQualityChange = System.currentTimeMillis();
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setOverrideForType(new TrackSelectionOverride(q.group, q.index)).build());
+        android.util.Log.i(Diagnostics.TAG, "sticky auto -> " + q.label + " (budget "
+                + (Diagnostics.bitrate * 6 / 10000) + " kbps)");
+    }
+
     private void cycleQuality() {
         List<Quality> qs = qualities();
         if (qs.isEmpty()) return;
-        Quality cur = currentQuality();
+        Quality cur = autoQuality != null ? null : currentQuality();
         int i = cur == null ? -1 : qs.indexOf(findSame(qs, cur));
         Quality next = i + 1 < qs.size() ? qs.get(i + 1) : null; // past the last one wraps to Auto
         applyQuality(next);
@@ -600,9 +691,18 @@ public final class PlayerActivity extends Activity {
                 applyChatMode();
             });
         }
-        Quality q = currentQuality();
-        menuRow("Quality", q == null ? "Auto" : q.label, this::cycleQuality);
+        menuRow("Quality", qualityLabel(), this::cycleQuality);
         if (!isVod) {
+            menuRow("Chat width", Prefs.chatWidth() + "% of the screen", () -> {
+                Prefs.setChatWidth(Prefs.next(Prefs.chatWidth(), Prefs.WIDTHS));
+                applyChatMode();
+            });
+            if (chatMode == Prefs.CHAT_OVERLAY) {
+                menuRow("Chat height", Prefs.chatHeight() == 100 ? "Full" : Prefs.chatHeight() + "%", () -> {
+                    Prefs.setChatHeight(Prefs.next(Prefs.chatHeight(), Prefs.HEIGHTS));
+                    applyChatMode();
+                });
+            }
             menuRow("Chat opacity", Prefs.chatOpacity() + "%", () -> {
                 Prefs.setChatOpacity(Prefs.chatOpacity() >= 100 ? 20 : Prefs.chatOpacity() + 20);
                 applyChatMode();
@@ -782,6 +882,7 @@ public final class PlayerActivity extends Activity {
         super.onDestroy();
         App.cancelUi(tickInfo);
         App.cancelUi(commitSeek);
+        App.cancelUi(autoPick);
         App.cancelUi(showCover);
         App.cancelUi(hideCover);
         if (chat != null) chat.close();

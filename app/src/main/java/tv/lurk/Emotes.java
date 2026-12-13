@@ -112,7 +112,34 @@ public final class Emotes {
         }
     }
 
+    /** Emote lists are cached on disk for an hour: 7TV's API sends no cache headers of its own. */
     private static String get(String url) throws IOException {
+        java.io.File dir = new java.io.File(App.get().getCacheDir(), "emotesets");
+        java.io.File f = new java.io.File(dir, Integer.toHexString(url.hashCode()) + ".json");
+        if (f.exists() && System.currentTimeMillis() - f.lastModified() < 60 * 60 * 1000L) {
+            try {
+                return new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+            }
+        }
+        String body;
+        try {
+            body = download(url);
+        } catch (IOException e) {
+            if (f.exists()) { // offline or API down: an old list beats no emotes
+                return new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            throw e;
+        }
+        try {
+            dir.mkdirs();
+            java.nio.file.Files.write(f.toPath(), body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+        return body;
+    }
+
+    private static String download(String url) throws IOException {
         try (Response r = App.http().newCall(new Request.Builder().url(url).build()).execute()) {
             if (!r.isSuccessful() || r.body() == null) throw new IOException("HTTP " + r.code());
             return r.body().string();

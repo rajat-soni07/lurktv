@@ -44,8 +44,6 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
         this.emotes = emotes;
         setHasStableIds(false);
         applySize();
-        // Animated emotes are advanced by the render thread; this is a cheap fallback redraw.
-        Images.setAnimationHost(this::redrawVisible);
     }
 
     void applySize() {
@@ -59,7 +57,7 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
         Line l = new Line();
         l.id = m.id;
         l.userId = m.userId;
-        l.text = build(m);
+        l.text = Emojis.of(build(m));
         if (l.text.length() == 0) return;
         LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
         boolean atBottom = lm == null || lm.findLastVisibleItemPosition() >= lines.size() - 2;
@@ -193,7 +191,11 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
         refreshQueued = true;
         rv.postDelayed(() -> {
             refreshQueued = false;
-            notifyItemRangeChanged(0, lines.size());
+            LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
+            if (lm == null) return;
+            int first = Math.max(0, lm.findFirstVisibleItemPosition());
+            int last = lm.findLastVisibleItemPosition();
+            if (last >= first) notifyItemRangeChanged(first, last - first + 1);
         }, 120);
     }
 

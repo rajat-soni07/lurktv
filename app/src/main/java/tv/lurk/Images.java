@@ -32,6 +32,9 @@ public final class Images {
     };
     private static final LruCache<String, Drawable> emotes = new LruCache<>(500);
     private static final Map<String, List<Callback>> pending = new HashMap<>();
+    /** Emotes get their own download pool so a busy chat doesn't wait behind thumbnails. */
+    private static final java.util.concurrent.ExecutorService emotePool =
+            java.util.concurrent.Executors.newFixedThreadPool(8);
 
     /** Every animated emote drawable reports frames here; the chat view registers to redraw. */
     public static final Drawable.Callback ANIMATOR = new Drawable.Callback() {
@@ -84,16 +87,15 @@ public final class Images {
             list.add(cb);
             pending.put(url, list);
         }
-        App.bg(() -> {
+        emotePool.execute(() -> {
             Drawable loaded = null;
             try { loaded = decode(fetch(url)); } catch (IOException | RuntimeException ignored) { }
             Drawable fin = loaded;
             App.ui(() -> {
                 if (fin != null) {
-                    if (fin instanceof AnimatedImageDrawable) {
-                        fin.setCallback(ANIMATOR);
-                        ((AnimatedImageDrawable) fin).start();
-                    }
+                    // On Android 9+ the render thread animates these by itself, without
+                    // repainting the chat text. No callback, so no full-chat redraws.
+                    if (fin instanceof AnimatedImageDrawable) ((AnimatedImageDrawable) fin).start();
                     emotes.put(url, fin);
                 }
                 List<Callback> l;

@@ -24,6 +24,11 @@ final class EmoteSpan extends ReplacementSpan {
 
     @Override
     public int getSize(@NonNull Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+        if (drawable == null) {
+            // Not loaded (yet): take the space of the emote's name, drawn as text.
+            if (fm != null) paint.getFontMetricsInt(fm);
+            return Math.round(paint.measureText(text, start, end));
+        }
         if (fm != null) {
             Paint.FontMetricsInt p = paint.getFontMetricsInt();
             int textH = p.descent - p.ascent;
@@ -44,7 +49,13 @@ final class EmoteSpan extends ReplacementSpan {
     @Override
     public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x, int top, int y,
                      int bottom, @NonNull Paint paint) {
-        if (drawable == null) return;
+        if (drawable == null) {
+            int c = paint.getColor();
+            paint.setColor(0xFF8A8A94);
+            canvas.drawText(text, start, end, x, y, paint);
+            paint.setColor(c);
+            return;
+        }
         int w = width();
         int t = top + (bottom - top - height) / 2;
         drawable.setBounds((int) x + 2, t, (int) x + 2 + w, t + height);

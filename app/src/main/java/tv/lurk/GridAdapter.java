@@ -45,8 +45,11 @@ final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
             longClick.on(items.get(p));
             return true;
         });
-        v.setOnFocusChangeListener((x, f) -> x.animate().scaleX(f ? 1.05f : 1f).scaleY(f ? 1.05f : 1f)
-                .translationZ(f ? 8f : 0f).setDuration(120).start());
+        v.setOnFocusChangeListener((x, f) -> {
+            h.frame.setForeground(f ? x.getContext().getDrawable(R.drawable.focus_ring) : null);
+            x.animate().scaleX(f ? 1.05f : 1f).scaleY(f ? 1.05f : 1f)
+                .translationZ(f ? 8f : 0f).setDuration(120).start();
+        });
         return h;
     }
 
@@ -61,22 +64,22 @@ final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
             h.frame.setRatio(9f / 16f);
             Images.thumb(h.thumb, s.thumb, thumbPx);
             badge(h, "● " + Util.count(s.viewers), true);
-            h.line1.setText(s.title);
-            h.line2.setText(s.displayName + (s.game == null || s.game.isEmpty() ? "" : " · " + s.game));
+            h.line1.setText(Emojis.of(s.title));
+            h.line2.setText(Emojis.of(s.displayName + (s.game == null || s.game.isEmpty() ? "" : " · " + s.game)));
         } else if (o instanceof Twitch.Game) {
             Twitch.Game g = (Twitch.Game) o;
             h.frame.setRatio(4f / 3f);
             Images.thumb(h.thumb, g.boxArt, thumbPx);
             h.badge.setVisibility(View.GONE);
-            h.line1.setText(g.displayName);
-            h.line2.setText(Util.count(g.viewers) + " watching");
+            h.line1.setText(Emojis.of(g.displayName));
+            h.line2.setText(Emojis.of(Util.count(g.viewers) + " watching"));
         } else if (o instanceof Twitch.Video) {
             Twitch.Video v = (Twitch.Video) o;
             h.frame.setRatio(9f / 16f);
             Images.thumb(h.thumb, v.thumb, thumbPx);
             badge(h, Util.clock(v.lengthSeconds * 1000L), false);
-            h.line1.setText(v.title);
-            h.line2.setText(Util.ago(v.createdAt) + (v.game.isEmpty() ? "" : " · " + v.game));
+            h.line1.setText(Emojis.of(v.title));
+            h.line2.setText(Emojis.of(Util.ago(v.createdAt) + (v.game.isEmpty() ? "" : " · " + v.game)));
             long pos = Prefs.vodPosition(v.id);
             if (pos > 0 && v.lengthSeconds > 0) {
                 h.resume.setVisibility(View.VISIBLE);
@@ -92,14 +95,14 @@ final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
             if (c.stream != null) {
                 Images.thumb(h.thumb, c.stream.thumb, thumbPx);
                 badge(h, "● " + Util.count(c.stream.viewers), true);
-                h.line2.setText(c.stream.title);
+                h.line2.setText(Emojis.of(c.stream.title));
             } else {
                 h.thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 Images.thumb(h.thumb, c.avatar, thumbPx);
                 badge(h, "Offline", false);
-                h.line2.setText("Past broadcasts");
+                h.line2.setText(Emojis.of("Past broadcasts"));
             }
-            h.line1.setText(c.displayName);
+            h.line1.setText(Emojis.of(c.displayName));
         }
     }
 
