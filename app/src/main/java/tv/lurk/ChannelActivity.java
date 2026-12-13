@@ -34,7 +34,7 @@ public final class ChannelActivity extends Activity {
         login = getIntent().getStringExtra("login");
         ((TextView) findViewById(R.id.name)).setText(getIntent().getStringExtra("name"));
         grid = findViewById(R.id.grid);
-        grid.setLayoutManager(new GridLayoutManager(this, 4));
+        grid.setLayoutManager(new GridLayoutManager(this, 3));
         grid.setItemAnimator(null);
         adapter = new GridAdapter(this::open, null);
         grid.setAdapter(adapter);

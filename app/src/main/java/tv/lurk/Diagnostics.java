@@ -37,6 +37,24 @@ final class Diagnostics implements AnalyticsListener {
     }
 
     @Override
+    public void onLoadError(@NonNull EventTime t, @NonNull androidx.media3.exoplayer.source.LoadEventInfo info,
+                            @NonNull androidx.media3.exoplayer.source.MediaLoadData data, @NonNull java.io.IOException e,
+                            boolean cancelled) {
+        Log.w(TAG, "load error " + info.uri.getLastPathSegment() + ": " + e);
+    }
+
+    @Override
+    public void onPlayerError(@NonNull EventTime t, @NonNull androidx.media3.common.PlaybackException e) {
+        Log.e(TAG, "player error " + e.getErrorCodeName(), e);
+    }
+
+    @Override
+    public void onPositionDiscontinuity(@NonNull EventTime t, @NonNull Player.PositionInfo o,
+                                        @NonNull Player.PositionInfo n, int reason) {
+        Log.i(TAG, "position jump " + o.positionMs + " -> " + n.positionMs + " reason " + reason);
+    }
+
+    @Override
     public void onPlaybackStateChanged(@NonNull EventTime t, int state) {
         if (state == Player.STATE_BUFFERING) {
             bufferingSince = System.currentTimeMillis();

@@ -86,8 +86,9 @@ public final class Playback {
                 // Only the website's own player type uses the login (Turbo and subs then see no ads).
                 String url = liveUrl(login, CANDIDATES[i][0], CANDIDATES[i][1], signed && i == 0);
                 if (first == null) { first = url; firstIdx = i; }
-                if (!Prefs.adBlock()) return new Object[]{url, i};
-                if (!hasAds(url)) return new Object[]{url, i};
+                // Ads are swapped out during playback (AdSwapper), so the first working copy will do;
+                // checking each one for a pre-roll here only delayed the start by seconds.
+                return new Object[]{url, i};
             } catch (IOException e) {
                 last = e;
                 if (e.getMessage() != null && e.getMessage().contains("offline")) throw e;

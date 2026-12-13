@@ -80,9 +80,10 @@ public final class PlayerActivity extends Activity {
     private ExoPlayer player;
     private HlsMediaSource.Factory sourceFactory;
     private int candidate;
+    private AdWatchDataSource.Factory adSource;
+    private boolean swapNoted;
     private int retries;
     private boolean adBreak;
-    private long lastAdSwitch;
     private int chatMode;
     private int chatWidth;
     private ChatClient chat;
@@ -175,8 +176,8 @@ public final class PlayerActivity extends Activity {
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
                 .setReadTimeoutMs(15_000);
-        AdWatchDataSource.Factory ds = new AdWatchDataSource.Factory(http, has -> App.ui(() -> onAds(has)));
-        sourceFactory = new HlsMediaSource.Factory(ds).setAllowChunklessPreparation(true);
+        adSource = new AdWatchDataSource.Factory(http, st -> App.ui(() -> onAdState(st)));
+        sourceFactory = new HlsMediaSource.Factory(adSource).setAllowChunklessPreparation(true);
         // Calmer quality switching: go up only after 20 s of steady bandwidth, keep a 40% margin so a stream on the edge does not flap.
         androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector =
                 new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,
@@ -242,6 +243,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void start() {
+        swapNoted = false;
         loading.setVisibility(View.VISIBLE);
         App.bg(() -> {
             try {
@@ -254,8 +256,11 @@ public final class PlayerActivity extends Activity {
                     });
                 } else {
                     Object[] r = Playback.pickLive(login, -1);
+                    AdSwapper swapper = new AdSwapper(login);
+                    swapper.warmUp();
                     App.ui(() -> {
                         candidate = (int) r[1];
+                        adSource.swapper = swapper;
                         play((String) r[0]);
                     });
                 }
@@ -283,15 +288,24 @@ public final class PlayerActivity extends Activity {
 
     // ---- Ads ----
 
-    /** Called for every media playlist load. Hides the ad and looks for an ad-free copy. */
-    private void onAds(boolean has) {
+    /**
+     * Called for every media playlist load. SWAPPED: the ad was replaced by a backup copy, so
+     * nothing is hidden. COVERED: no ad-free copy, so the ad plays hidden and muted. The cover
+     * comes and goes when the buffered video reaches the change, not when the playlist does.
+     */
+    private void onAdState(AdSwapper.State st) {
         if (isVod || isFinishing()) return;
+        if (st == AdSwapper.State.SWAPPED && !swapNoted) {
+            swapNoted = true;
+            showToast("Ad break skipped");
+        }
+        boolean has = st == AdSwapper.State.COVERED;
         long buffered = Math.min(8000, Math.max(0, player.getBufferedPosition() - player.getCurrentPosition()));
         if (has && !adBreak) {
             adBreak = true;
+            adNote.setText("No ad-free copy right now. The stream comes back after the break.");
             App.cancelUi(hideCover);
             App.uiDelayed(showCover, buffered);
-            switchToAdFree();
         } else if (!has && adBreak) {
             adBreak = false;
             App.cancelUi(showCover);
@@ -308,35 +322,6 @@ public final class PlayerActivity extends Activity {
     private void hideAdCover() {
         adCover.setVisibility(View.GONE);
         player.setVolume(1f);
-    }
-
-    private void switchToAdFree() {
-        if (!Prefs.adBlock()) return;
-        long now = System.currentTimeMillis();
-        if (now - lastAdSwitch < 30_000) return;
-        lastAdSwitch = now;
-        adNote.setText("Looking for an ad-free copy of the stream");
-        int from = Math.max(candidate, 0);
-        App.bg(() -> {
-            try {
-                Object[] r = Playback.pickLive(login, from);
-                String url = (String) r[0];
-                int idx = (int) r[1];
-                boolean clean = idx != candidate && !Playback.hasAds(url);
-                App.ui(() -> {
-                    if (isFinishing()) return;
-                    if (clean) {
-                        candidate = idx;
-                        adNote.setText("Found one, switching");
-                        play(url);
-                    } else {
-                        adNote.setText("No ad-free copy right now. The stream comes back after the break.");
-                    }
-                });
-            } catch (IOException e) {
-                App.ui(() -> adNote.setText("The stream comes back after the break."));
-            }
-        });
     }
 
     // ---- Chat ----
@@ -405,28 +390,28 @@ public final class PlayerActivity extends Activity {
 
     private void setupPoints() {
         pointsBar.setVisibility(View.VISIBLE);
+        pointsNote.setVisibility(View.GONE);
         if (!Prefs.loggedIn()) {
-            points.setText("◆ —");
-            pointsNote.setTextColor(getColor(R.color.text_dim));
-            pointsNote.setText("Sign in to collect");
+            points.setTypeface(null, android.graphics.Typeface.NORMAL);
+            points.setTextColor(getColor(R.color.text_dim));
+            points.setText("Sign in to earn points");
             return;
         }
-        points.setText("◆ …");
-        pointsNote.setText(Prefs.autoClaim() ? "auto-claim on" : "");
-        pointsNote.setTextColor(getColor(R.color.text_dim));
+        points.setText("…");
         pointsWorker = new Points(login, new Points.Listener() {
             @Override public void onBalance(int balance) {
-                points.setText("◆ " + NumberFormat.getIntegerInstance().format(balance));
+                points.setText(NumberFormat.getIntegerInstance().format(balance));
             }
 
             @Override public void onClaimed(int gained, int balance) {
-                points.setText("◆ " + NumberFormat.getIntegerInstance().format(balance));
-                pointsNote.setTextColor(getColor(R.color.ok_green));
-                pointsNote.setText("✓ +" + gained + " claimed");
-                App.uiDelayed(() -> {
-                    pointsNote.setTextColor(getColor(R.color.text_dim));
-                    pointsNote.setText("auto-claim on");
-                }, 8000);
+                points.setText(NumberFormat.getIntegerInstance().format(balance));
+                if (gained <= 0) return;
+                pointsNote.setText("+" + gained);
+                pointsNote.setAlpha(0f);
+                pointsNote.setVisibility(View.VISIBLE);
+                pointsNote.animate().alpha(1f).setDuration(250).start();
+                App.uiDelayed(() -> pointsNote.animate().alpha(0f).setDuration(600)
+                        .withEndAction(() -> pointsNote.setVisibility(View.GONE)).start(), 6000);
             }
         });
         pointsWorker.start();

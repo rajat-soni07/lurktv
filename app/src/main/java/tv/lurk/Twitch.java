@@ -118,7 +118,7 @@ public final class Twitch {
 
     // ---- Queries ----
 
-    static final String STREAM_FIELDS = "id title viewersCount previewImageURL(width: 440, height: 248) "
+    static final String STREAM_FIELDS = "id title viewersCount previewImageURL(width: 640, height: 360) "
             + "game { displayName } broadcaster { id login displayName profileImageURL(width: 70) }";
 
     static final String FOLLOWS_HASH = "eecf815273d3d949e5cf0085cc5084cd8a1b5b7b6f7990cf43cb0beadf546907";
@@ -160,7 +160,7 @@ public final class Twitch {
             JSONObject d;
             try {
                 d = gql("query($ids: [ID!]) { users(ids: $ids) { id login displayName profileImageURL(width: 70) "
-                        + "stream { id title viewersCount previewImageURL(width: 440, height: 248) "
+                        + "stream { id title viewersCount previewImageURL(width: 640, height: 360) "
                         + "game { displayName } } } }", new JSONObject().put("ids", chunk), false);
             } catch (JSONException e) {
                 throw new IOException(e);
@@ -216,7 +216,7 @@ public final class Twitch {
         try {
             JSONObject d = gql("query($q: String!) { searchFor(userQuery: $q, platform: \"web\") { channels { items { "
                     + "id login displayName profileImageURL(width: 70) stream { id title viewersCount "
-                    + "previewImageURL(width: 440, height: 248) game { displayName } } } } } }",
+                    + "previewImageURL(width: 640, height: 360) game { displayName } } } } } }",
                     new JSONObject().put("q", q), false);
             JSONObject sf = d.optJSONObject("searchFor");
             JSONArray items = sf == null || sf.optJSONObject("channels") == null ? null
@@ -235,7 +235,7 @@ public final class Twitch {
     public static Channel channel(String login) throws IOException {
         try {
             JSONObject d = gql("query($l: String!) { user(login: $l) { id login displayName description "
-                    + "profileImageURL(width: 150) stream { id title viewersCount previewImageURL(width: 440, height: 248) "
+                    + "profileImageURL(width: 150) stream { id title viewersCount previewImageURL(width: 640, height: 360) "
                     + "game { displayName } } } }", new JSONObject().put("l", login), false);
             JSONObject u = d.optJSONObject("user");
             return u == null ? null : channelFrom(u);
@@ -248,7 +248,7 @@ public final class Twitch {
         try {
             JSONObject d = gql("query($l: String!) { user(login: $l) { videos(first: 30, type: ARCHIVE, sort: TIME) { "
                     + "edges { node { id title lengthSeconds viewCount createdAt "
-                    + "previewThumbnailURL(width: 440, height: 248) game { displayName } } } } } }",
+                    + "previewThumbnailURL(width: 640, height: 360) game { displayName } } } } } }",
                     new JSONObject().put("l", login), false);
             List<Video> out = new ArrayList<>();
             JSONObject u = d.optJSONObject("user");

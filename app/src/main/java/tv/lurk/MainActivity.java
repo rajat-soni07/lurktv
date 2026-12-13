@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
         }
 
         adapter = new GridAdapter(this::open, this::openChannelPage);
-        layout = new GridLayoutManager(this, 4);
+        layout = new GridLayoutManager(this, 3);
         grid.setLayoutManager(layout);
         grid.setAdapter(adapter);
         grid.setItemAnimator(null);
@@ -119,26 +119,26 @@ public final class MainActivity extends Activity {
         empty.setVisibility(View.GONE);
         switch (s) {
             case FOLLOWING:
-                title.setText("Following, live now");
+                title.setText("Following");
                 if (!Prefs.loggedIn()) {
                     adapter.set(List.of());
                     showEmpty("Sign in under Settings to see the channels you follow.");
                 } else {
-                    load(Twitch::followedLive, 4, "None of the channels you follow are live.");
+                    load(Twitch::followedLive, 3, "None of the channels you follow are live.");
                 }
                 break;
             case LIVE:
-                title.setText("Live channels");
-                load(Twitch::topStreams, 4, "Nothing is live. That's odd.");
+                title.setText("Live");
+                load(Twitch::topStreams, 3, "Nothing is live. That's odd.");
                 break;
             case GAMES:
                 title.setText("Games");
-                load(Twitch::topGames, 6, "No games found.");
+                load(Twitch::topGames, 5, "No games found.");
                 break;
             case GAME:
-                title.setText("Games › " + gameName);
+                title.setText(gameName);
                 String g = gameName;
-                load(() -> Twitch.gameStreams(g), 4, "Nobody is live in " + g + ".");
+                load(() -> Twitch.gameStreams(g), 3, "Nobody is live in " + g + ".");
                 break;
             case SEARCH:
                 title.setText("Search");
@@ -208,7 +208,7 @@ public final class MainActivity extends Activity {
         InputMethodManager imm = getSystemService(InputMethodManager.class);
         if (imm != null) imm.hideSoftInputFromWindow(search.getWindowToken(), 0);
         focusAfterLoad = true;
-        load(() -> Twitch.search(q), 4, "No channel called \"" + q + "\".");
+        load(() -> Twitch.search(q), 3, "No channel called \"" + q + "\".");
     }
 
     // ---- Opening things ----
@@ -339,7 +339,7 @@ public final class MainActivity extends Activity {
         e.setText(Prefs.proxy());
         e.setHint("https://example.net/live/{channel}.m3u8");
         e.setSingleLine(true);
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, R.style.LurkDialog)
                 .setTitle("Playlist proxy")
                 .setMessage("A URL that returns the live playlist for {channel}. Leave empty for none.")
                 .setView(e)
@@ -351,35 +351,68 @@ public final class MainActivity extends Activity {
     // ---- Device-code sign-in ----
 
     private void startLogin() {
-        TextView body = new TextView(this);
-        body.setTextSize(18);
-        body.setGravity(Gravity.CENTER);
-        body.setPadding(Util.dp(this, 24), Util.dp(this, 24), Util.dp(this, 24), Util.dp(this, 24));
-        body.setText("Getting a code…");
-        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Sign in with Twitch").setView(body)
-                .setNegativeButton("Cancel", null).show();
+        android.app.Dialog dlg = new android.app.Dialog(this, R.style.LurkDialog_Bare);
+        dlg.setContentView(R.layout.dialog_login);
+        LinearLayout boxes = dlg.findViewById(R.id.code_boxes);
+        TextView status = dlg.findViewById(R.id.status);
+        View cancel = dlg.findViewById(R.id.cancel);
+        cancel.setOnClickListener(v -> dlg.dismiss());
         final boolean[] cancelled = {false};
-        dlg.setOnDismissListener(d -> cancelled[0] = true);
+        final long[] deadline = {0};
+        Runnable countdown = new Runnable() {
+            @Override public void run() {
+                if (cancelled[0] || deadline[0] == 0) return;
+                long left = Math.max(0, (deadline[0] - System.currentTimeMillis()) / 1000);
+                status.setText(left == 0 ? "The code expired. Close this and try again."
+                        : "Waiting for you to approve  ·  code expires in " + left / 60 + ":" + String.format(java.util.Locale.ROOT, "%02d", left % 60));
+                if (left > 0) App.uiDelayed(this, 1000);
+            }
+        };
+        dlg.setOnDismissListener(d -> { cancelled[0] = true; App.cancelUi(countdown); });
+        dlg.show();
+        cancel.requestFocus();
         App.bg(() -> {
             try {
                 Auth.DeviceCode code = Auth.start();
-                App.ui(() -> body.setText("On your phone, go to\n\ntwitch.tv/activate\n\nand enter\n\n" + code.userCode));
-                long deadline = System.currentTimeMillis() + code.expiresIn * 1000L;
-                while (!cancelled[0] && System.currentTimeMillis() < deadline) {
+                App.ui(() -> {
+                    boxes.removeAllViews();
+                    for (char c : code.userCode.toCharArray()) {
+                        TextView t = new TextView(this);
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Util.dp(this, 60), Util.dp(this, 80));
+                        lp.setMargins(Util.dp(this, 5), 0, Util.dp(this, 5), 0);
+                        t.setLayoutParams(lp);
+                        t.setGravity(Gravity.CENTER);
+                        t.setBackgroundResource(R.drawable.code_box);
+                        t.setText(String.valueOf(c));
+                        t.setTextSize(36);
+                        t.setTextColor(getColor(R.color.text));
+                        t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                        boxes.addView(t);
+                    }
+                    deadline[0] = System.currentTimeMillis() + code.expiresIn * 1000L;
+                    countdown.run();
+                });
+                long end = System.currentTimeMillis() + code.expiresIn * 1000L;
+                while (!cancelled[0] && System.currentTimeMillis() < end) {
                     Thread.sleep(code.interval * 1000L);
                     String token = Auth.poll(code);
                     if (token != null) {
                         Auth.finish(token);
                         App.ui(() -> {
-                            dlg.dismiss();
-                            buildSettings();
-                            onResume();
+                            cancelled[0] = true;
+                            status.setTextColor(getColor(R.color.ok_green));
+                            status.setText("Signed in as " + Prefs.userLogin());
+                            App.uiDelayed(() -> {
+                                dlg.dismiss();
+                                buildSettings();
+                                onResume();
+                            }, 1200);
                         });
                         return;
                     }
                 }
             } catch (IOException e) {
-                App.ui(() -> body.setText(e.getMessage()));
+                App.ui(() -> status.setText(e.getMessage()));
             } catch (InterruptedException ignored) {
             }
         });
