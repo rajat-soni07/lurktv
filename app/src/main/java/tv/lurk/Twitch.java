@@ -24,6 +24,7 @@ public final class Twitch {
     public static final String TV_UA = "Mozilla/5.0 (Linux; Android 9; SHIELD Android TV) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    static final String ANON_DEVICE_ID = java.util.UUID.randomUUID().toString().replace("-", "");
 
     private Twitch() {}
 
@@ -83,7 +84,9 @@ public final class Twitch {
                 .url("https://gql.twitch.tv/gql")
                 .post(RequestBody.create(body, JSON))
                 .header("Client-Id", signed ? TV_CLIENT : WEB_CLIENT)
-                .header("X-Device-Id", Prefs.deviceId())
+                // Signed-out requests (backup streams included) use a fresh id per app run, as the
+                // VAFT approach does, so they are not tied to the signed-in device.
+                .header("X-Device-Id", signed ? Prefs.deviceId() : ANON_DEVICE_ID)
                 .header("User-Agent", TV_UA);
         if (signed) rb.header("Authorization", "OAuth " + Prefs.token());
         try (Response r = App.http().newCall(rb.build()).execute()) {

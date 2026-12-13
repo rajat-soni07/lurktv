@@ -62,7 +62,7 @@ public final class Playback {
     }
 
     private static String params(String token, String sig) {
-        return "?allow_source=true&allow_audio_only=true&fast_bread=true&playlist_include_framerate=true"
+        return "?allow_source=true&fast_bread=true&playlist_include_framerate=true"
                 + "&player_backend=mediaplayer&supported_codecs=avc1&p=" + new Random().nextInt(9_999_999)
                 + "&sig=" + Uri.encode(sig) + "&token=" + Uri.encode(token);
     }

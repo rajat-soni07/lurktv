@@ -1,0 +1,12 @@
+<resources>
+    <color name="bg">#FF0E0E10</color>
+    <color name="panel">#FF18181B</color>
+    <color name="panel_hi">#FF1F1F23</color>
+    <color name="line">#FF2E2E35</color>
+    <color name="purple">#FF9146FF</color>
+    <color name="purple_soft">#FFBF94FF</color>
+    <color name="text">#FFEFEFF1</color>
+    <color name="text_dim">#FFADADB8</color>
+    <color name="live_red">#FFEB0400</color>
+    <color name="ok_green">#FF00C853</color>
+</resources>
