@@ -61,7 +61,7 @@ Updates install over the previous version and keep your sign-in and settings.
 You need JDK 17 and the Android SDK (platform 34, build-tools 34.0.0).
 
 ```sh
-git clone https://github.com/<you>/lurktv.git
+git clone https://github.com/rajat-soni07/lurktv.git
 cd lurktv
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties   # or set ANDROID_HOME
 ./gradlew assembleDebug                                 # gradlew.bat on Windows
