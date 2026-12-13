@@ -67,7 +67,7 @@ public final class Emotes {
                 String base = host.optString("url");
                 if (base.startsWith("//")) base = "https:" + base;
                 boolean zw = (e.optInt("flags") & 1) != 0;
-                into.putIfAbsent(e.optString("name"), new Emote(e.optString("name"), base + "/2x.webp", zw));
+                into.putIfAbsent(e.optString("name"), new Emote(e.optString("name"), base + "/1x.webp", zw));
             }
         } catch (IOException | JSONException ignored) {
         }
@@ -92,7 +92,7 @@ public final class Emotes {
             JSONObject e = arr.optJSONObject(i);
             if (e == null) continue;
             String code = e.optString("code");
-            into.putIfAbsent(code, new Emote(code, "https://cdn.betterttv.net/emote/" + e.optString("id") + "/2x", false));
+            into.putIfAbsent(code, new Emote(code, "https://cdn.betterttv.net/emote/" + e.optString("id") + "/1x", false));
         }
     }
 
@@ -103,8 +103,7 @@ public final class Emotes {
                 JSONObject e = arr.getJSONObject(i);
                 JSONObject img = e.optJSONObject("images");
                 if (img == null) continue;
-                String u = img.optString("2x", null);
-                if (u == null || u.isEmpty() || "null".equals(u)) u = img.optString("1x");
+                String u = img.optString("1x");
                 String code = e.optString("code");
                 into.putIfAbsent(code, new Emote(code, u, false));
             }

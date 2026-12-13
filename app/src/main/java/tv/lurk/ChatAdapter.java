@@ -22,7 +22,11 @@ import java.util.Map;
 
 /** The chat list: builds each line with Twitch, 7TV, BTTV and FFZ emotes inline. */
 final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
-    private static final int MAX_LINES = 150;
+    private static final int MAX_LINES = 100;
+    /** Only emotes in the newest lines animate; older ones hold their frame (saves render-thread CPU). */
+    private static final int ANIMATED_LINES = 10;
+    /** Incoming messages are added in batches, one layout pass per batch instead of per message. */
+    private static final long FLUSH_MS = 300;
     private static final int[] DEFAULT_COLORS = {
             0xFFFF4A4A, 0xFF4A7BFF, 0xFF2ECC71, 0xFFB22222, 0xFFFF7F50, 0xFF9ACD32, 0xFFFF6347,
             0xFF2E8B57, 0xFFDAA520, 0xFFD2691E, 0xFF5F9EA0, 0xFF1E90FF, 0xFFFF69B4, 0xFF8A2BE2, 0xFF00FF7F};
@@ -30,7 +34,13 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
     static final class Line {
         String id, userId;
         CharSequence text;
+        java.util.Set<String> urls = new java.util.HashSet<>();
     }
+
+    private final List<Line> pending = new ArrayList<>();
+    private boolean flushQueued;
+    private java.util.Set<String> buildingUrls;
+    private final Map<String, android.graphics.drawable.AnimatedImageDrawable> animated = new HashMap<>();
 
     private final List<Line> lines = new ArrayList<>();
     private final RecyclerView rv;
@@ -57,18 +67,46 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
         Line l = new Line();
         l.id = m.id;
         l.userId = m.userId;
+        buildingUrls = l.urls;
         l.text = Emojis.of(build(m));
+        buildingUrls = null;
         if (l.text.length() == 0) return;
+        pending.add(l);
+        if (!flushQueued) {
+            flushQueued = true;
+            rv.postDelayed(this::flush, FLUSH_MS);
+        }
+    }
+
+    private void flush() {
+        flushQueued = false;
+        if (pending.isEmpty()) return;
         LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
         boolean atBottom = lm == null || lm.findLastVisibleItemPosition() >= lines.size() - 2;
-        lines.add(l);
-        notifyItemInserted(lines.size() - 1);
+        // A burst bigger than the list only needs its newest lines.
+        List<Line> batch = pending.size() > MAX_LINES ? pending.subList(pending.size() - MAX_LINES, pending.size()) : pending;
+        int start = lines.size();
+        lines.addAll(batch);
+        pending.clear();
+        notifyItemRangeInserted(start, lines.size() - start);
         if (lines.size() > MAX_LINES) {
             int drop = lines.size() - MAX_LINES;
             lines.subList(0, drop).clear();
             notifyItemRangeRemoved(0, drop);
         }
         if (atBottom) rv.scrollToPosition(lines.size() - 1);
+        updateAnimations();
+    }
+
+    /** Animates emotes that appear in the newest lines and freezes the rest. */
+    private void updateAnimations() {
+        java.util.Set<String> live = new java.util.HashSet<>();
+        for (int i = Math.max(0, lines.size() - ANIMATED_LINES); i < lines.size(); i++) live.addAll(lines.get(i).urls);
+        for (Map.Entry<String, android.graphics.drawable.AnimatedImageDrawable> e : animated.entrySet()) {
+            boolean on = live.contains(e.getKey());
+            if (on && !e.getValue().isRunning()) e.getValue().start();
+            else if (!on && e.getValue().isRunning()) e.getValue().stop();
+        }
     }
 
     void status(String text) {
@@ -149,7 +187,7 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
             if (te != null && te[0] < cps.length) {
                 flushWord(sb, word);
                 String name = new String(cps, i, te[0] - i + 1);
-                appendEmote(sb, name, "https://static-cdn.jtvnw.net/emoticons/v2/" + twitchIds.get(i) + "/default/dark/2.0");
+                appendEmote(sb, name, "https://static-cdn.jtvnw.net/emoticons/v2/" + twitchIds.get(i) + "/default/dark/1.0");
                 i = te[0] + 1;
                 continue;
             }
@@ -177,36 +215,48 @@ final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
     private void appendEmote(SpannableStringBuilder sb, String name, String url) {
         int s = sb.length();
         sb.append(name);
+        if (buildingUrls != null) buildingUrls.add(url);
         EmoteSpan span = new EmoteSpan(null, emoteHeight);
         Drawable d = Images.emote(url, loaded -> {
             span.drawable = loaded;
-            queueRefresh();
+            track(url, loaded);
+            refreshUrl(url);
         });
         span.drawable = d;
+        if (d != null) track(url, d);
         sb.setSpan(span, s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
-    private void queueRefresh() {
+    private void track(String url, Drawable d) {
+        if (d instanceof android.graphics.drawable.AnimatedImageDrawable) {
+            animated.put(url, (android.graphics.drawable.AnimatedImageDrawable) d);
+        }
+    }
+
+    private final java.util.Set<String> loadedSinceRefresh = new java.util.HashSet<>();
+
+    /** An emote finished loading: re-lay out only the visible lines that contain it. */
+    private void refreshUrl(String url) {
+        loadedSinceRefresh.add(url);
         if (refreshQueued) return;
         refreshQueued = true;
         rv.postDelayed(() -> {
             refreshQueued = false;
             LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
-            if (lm == null) return;
-            int first = Math.max(0, lm.findFirstVisibleItemPosition());
-            int last = lm.findLastVisibleItemPosition();
-            if (last >= first) notifyItemRangeChanged(first, last - first + 1);
-        }, 120);
+            if (lm != null) {
+                int first = Math.max(0, lm.findFirstVisibleItemPosition());
+                int last = Math.min(lines.size() - 1, lm.findLastVisibleItemPosition());
+                for (int i = first; i <= last; i++) {
+                    for (String u : lines.get(i).urls) {
+                        if (loadedSinceRefresh.contains(u)) { notifyItemChanged(i); break; }
+                    }
+                }
+            }
+            loadedSinceRefresh.clear();
+            updateAnimations();
+        }, 150);
     }
 
-    private long lastRedraw;
-
-    private void redrawVisible() {
-        long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastRedraw < 40) return;
-        lastRedraw = now;
-        for (int i = 0; i < rv.getChildCount(); i++) rv.getChildAt(i).invalidate();
-    }
 
     private static int nameColor(ChatClient.Msg m) {
         int c;
