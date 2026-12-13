@@ -61,11 +61,13 @@ final class Points {
         App.bg(() -> {
             try {
                 checkAndClaim();
-            } catch (IOException | JSONException ignored) {
+            } catch (IOException | JSONException | RuntimeException e) {
+                android.util.Log.w("LurkPoints", "points check failed", e);
             }
             try {
                 minuteWatched();
-            } catch (IOException | JSONException ignored) {
+            } catch (IOException | JSONException | RuntimeException e) {
+                android.util.Log.w("LurkPoints", "minute-watched failed", e);
             }
             if (running) App.uiDelayed(tick, 60_000);
         });
@@ -86,6 +88,7 @@ final class Points {
             App.ui(() -> listener.onBalance(balance));
         }
         JSONObject claim = cp.optJSONObject("availableClaim");
+        android.util.Log.i("LurkPoints", "balance " + balance + (claim != null ? ", claim available" : ""));
         if (claim == null || channelId == null || !Prefs.autoClaim()) return;
         Twitch.persisted("ClaimCommunityPoints", HASH_CLAIM, new JSONObject().put("input",
                 new JSONObject().put("channelID", channelId).put("claimID", claim.optString("id"))), true);
@@ -95,6 +98,7 @@ final class Points {
         int after = d2.optJSONObject("community").optJSONObject("channel").optJSONObject("self")
                 .optJSONObject("communityPoints").optInt("balance", balance);
         int gained = Math.max(0, after - balance);
+        android.util.Log.i("LurkPoints", "claimed +" + gained + " -> " + after);
         lastBalance = after;
         App.ui(() -> listener.onClaimed(gained, after));
     }
@@ -108,7 +112,7 @@ final class Points {
             broadcastId = c.stream.streamId;
         }
         if (spadeUrl == null) spadeUrl = findSpadeUrl();
-        if (spadeUrl == null) return;
+        if (spadeUrl == null) { android.util.Log.w("LurkPoints", "no spade url found"); return; }
         JSONObject props = new JSONObject()
                 .put("channel_id", channelId)
                 .put("broadcast_id", broadcastId)
@@ -122,6 +126,7 @@ final class Points {
                 .post(new FormBody.Builder().add("data", b64).build())
                 .header("User-Agent", DESKTOP_UA).build();
         try (Response r = App.http().newCall(req).execute()) {
+            android.util.Log.i("LurkPoints", "minute-watched -> HTTP " + r.code());
             if (r.code() >= 400) spadeUrl = null; // look it up again next minute
         }
     }
