@@ -105,8 +105,33 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        navUser.setText(Prefs.loggedIn() ? "Signed in as " + Prefs.userLogin() : "Not signed in");
+        updateUser();
         if (section == FOLLOWING || section == LIVE) select(section, true);
+    }
+
+    private String avatarFor;
+
+    /** Sidebar footer: avatar and name when signed in, a quiet hint when not. */
+    private void updateUser() {
+        android.widget.ImageView av = findViewById(R.id.nav_avatar);
+        if (!Prefs.loggedIn()) {
+            av.setVisibility(View.GONE);
+            navUser.setText("Not signed in");
+            return;
+        }
+        String login = Prefs.userLogin();
+        navUser.setText(login);
+        av.setVisibility(View.VISIBLE);
+        av.setClipToOutline(true);
+        if (login.equals(avatarFor)) return;
+        avatarFor = login;
+        App.bg(() -> {
+            try {
+                Twitch.Channel c = Twitch.channel(login);
+                if (c != null && c.avatar != null) App.ui(() -> Images.thumb(av, c.avatar, Util.dp(this, 32)));
+            } catch (IOException ignored) {
+            }
+        });
     }
 
     private void select(int s, boolean force) {
@@ -261,25 +286,25 @@ public final class MainActivity extends Activity {
         settingsList.removeAllViews();
         header("Account");
         if (Prefs.loggedIn()) {
-            row("Signed in as " + Prefs.userLogin(), "Sign out", v -> { Prefs.logout(); buildSettings(); onResume(); });
+            row(Prefs.userLogin(), "Sign out", v -> { Prefs.logout(); buildSettings(); onResume(); });
         } else {
-            row("Sign in with Twitch", "Needed for Following and channel points", v -> startLogin());
+            row("Sign in with Twitch", "", v -> startLogin());
         }
         header("Playback");
-        row("Ad handling", Prefs.adBlock() ? "On: pick ad-free copies, hide mid-rolls" : "Off",
+        row("Ad handling", Prefs.adBlock() ? "On" : "Off",
                 v -> { Prefs.setAdBlock(!Prefs.adBlock()); buildSettings(); });
         row("Default quality", Prefs.quality() == 0 ? "Auto" : Prefs.quality() + "p",
                 v -> { Prefs.setQuality(Prefs.next(Prefs.quality(), new int[]{0, 1080, 720, 480})); buildSettings(); });
-        row("Playlist proxy", Prefs.proxy().isEmpty() ? "None" : Prefs.proxy(), v -> editProxy());
+        row("Playlist proxy", Prefs.proxy().isEmpty() ? "Off" : "On", v -> editProxy());
         header("Channel points");
-        row("Auto-claim bonus points", Prefs.autoClaim() ? "On" : "Off",
+        row("Auto-claim bonus chests", Prefs.autoClaim() ? "On" : "Off",
                 v -> { Prefs.setAutoClaim(!Prefs.autoClaim()); buildSettings(); });
         header("Chat");
-        row("Chat when a stream opens", new String[]{"Off", "Overlay", "Side panel"}[Prefs.chatMode()],
+        row("Mode", new String[]{"Off", "Overlay", "Side panel"}[Prefs.chatMode()],
                 v -> { Prefs.setChatMode((Prefs.chatMode() + 1) % 3); buildSettings(); });
-        row("Chat width", Prefs.chatWidth() + "% of the screen",
+        row("Width", Prefs.chatWidth() + "%",
                 v -> { Prefs.setChatWidth(Prefs.next(Prefs.chatWidth(), Prefs.WIDTHS)); buildSettings(); });
-        row("Overlay chat height", Prefs.chatHeight() == 100 ? "Full" : Prefs.chatHeight() + "%",
+        row("Overlay height", Prefs.chatHeight() == 100 ? "Full" : Prefs.chatHeight() + "%",
                 v -> { Prefs.setChatHeight(Prefs.next(Prefs.chatHeight(), Prefs.HEIGHTS)); buildSettings(); });
         row("Overlay opacity", Prefs.chatOpacity() + "%",
                 v -> { Prefs.setChatOpacity(Prefs.chatOpacity() >= 100 ? 20 : Prefs.chatOpacity() + 20); buildSettings(); });
@@ -319,7 +344,8 @@ public final class MainActivity extends Activity {
         TextView b = new TextView(this);
         b.setText(value);
         b.setTextSize(15);
-        b.setTextColor(getColor(R.color.text_dim));
+        b.setTextColor(getColorStateList(R.color.setting_value));
+        b.setDuplicateParentStateEnabled(true);
         b.setGravity(Gravity.END);
         r.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
         r.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
