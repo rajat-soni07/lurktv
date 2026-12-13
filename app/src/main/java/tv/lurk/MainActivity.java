@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Home: sidebar on the left (Following, Live, Games, Search, Settings), a grid on the right. */
@@ -78,6 +79,17 @@ public final class MainActivity extends Activity {
 
         adapter = new GridAdapter(this::open, this::openChannelPage);
         layout = new GridLayoutManager(this, 3);
+        // Following mixes sizes on a 6-column grid: live cards take 2 columns (3 a row),
+        // offline avatars 1 (6 a row), headings the full width.
+        layout.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+            @Override public int getSpanSize(int position) {
+                Object o = adapter == null ? null : adapter.item(position);
+                int span = layout.getSpanCount();
+                if (o instanceof GridAdapter.Header) return span;
+                if (o instanceof GridAdapter.Offline) return 1;
+                return span == 6 ? 2 : 1;
+            }
+        });
         grid.setLayoutManager(layout);
         grid.setAdapter(adapter);
         grid.setItemAnimator(null);
@@ -122,7 +134,7 @@ public final class MainActivity extends Activity {
         String login = Prefs.userLogin();
         navUser.setText(login);
         av.setVisibility(View.VISIBLE);
-        av.setClipToOutline(true);
+        Util.round(av);
         if (login.equals(avatarFor)) return;
         avatarFor = login;
         App.bg(() -> {
@@ -149,7 +161,15 @@ public final class MainActivity extends Activity {
                     adapter.set(List.of());
                     showEmpty("Sign in under Settings to see the channels you follow.");
                 } else {
-                    load(Twitch::followedLive, 3, "None of the channels you follow are live.");
+                    load(() -> {
+                        Twitch.Following f = Twitch.following();
+                        List<Object> out = new ArrayList<>(f.live);
+                        if (!f.offline.isEmpty()) {
+                            out.add(new GridAdapter.Header(f.live.isEmpty() ? "Nobody you follow is live" : "Offline"));
+                            for (Twitch.Channel c : f.offline) out.add(new GridAdapter.Offline(c));
+                        }
+                        return out;
+                    }, 6, "You don't follow anyone yet.");
                 }
                 break;
             case LIVE:
@@ -239,6 +259,7 @@ public final class MainActivity extends Activity {
     // ---- Opening things ----
 
     private void open(Object o) {
+        if (o instanceof GridAdapter.Offline) { openChannelPage(o); return; }
         if (o instanceof Twitch.Stream) {
             Twitch.Stream s = (Twitch.Stream) o;
             startActivity(PlayerActivity.live(this, s.login, s.displayName, s.userId, s.title, s.game, s.viewers));
@@ -257,6 +278,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openChannelPage(Object o) {
+        if (o instanceof GridAdapter.Offline) o = ((GridAdapter.Offline) o).channel;
         String login = null, name = null;
         if (o instanceof Twitch.Stream) { login = ((Twitch.Stream) o).login; name = ((Twitch.Stream) o).displayName; }
         if (o instanceof Twitch.Channel) { login = ((Twitch.Channel) o).login; name = ((Twitch.Channel) o).displayName; }

@@ -197,12 +197,6 @@
                     android:textColor="@color/text"
                     android:textSize="16sp" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="OK pause   ◀ ▶ seek, hold for faster"
-                    android:textColor="@color/text_dim"
-                    android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -68,7 +68,9 @@ public final class ChannelActivity extends Activity {
                 TextView status = findViewById(R.id.status);
                 if (fc != null) {
                     ((TextView) findViewById(R.id.name)).setText(fc.displayName);
-                    Images.thumb((ImageView) findViewById(R.id.avatar), fc.avatar, Util.dp(this, 56));
+                    ImageView av = findViewById(R.id.avatar);
+                    Util.round(av);
+                    Images.thumb(av, fc.avatar, Util.dp(this, 56));
                     if (fc.stream != null) {
                         items.add(fc.stream);
                         status.setText("Live now · " + Util.count(fc.stream.viewers) + " watching");

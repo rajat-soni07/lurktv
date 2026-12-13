@@ -13,8 +13,30 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** One grid for every kind of card: live streams, games, channels and past broadcasts. */
-final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
+final class GridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     interface OnItem { void on(Object item); }
+
+    /** A full-width heading inside the grid, such as "Offline". */
+    static final class Header {
+        final String text;
+        Header(String text) { this.text = text; }
+    }
+
+    /** An offline channel shown as a round avatar with its name. */
+    static final class Offline {
+        final Twitch.Channel channel;
+        Offline(Twitch.Channel channel) { this.channel = channel; }
+    }
+
+    private static final int CARD = 0, HEADER = 1, AVATAR = 2;
+
+    Object item(int position) { return position >= 0 && position < items.size() ? items.get(position) : null; }
+
+    @Override
+    public int getItemViewType(int position) {
+        Object o = items.get(position);
+        return o instanceof Header ? HEADER : o instanceof Offline ? AVATAR : CARD;
+    }
 
     private final List<Object> items = new ArrayList<>();
     private final OnItem click, longClick;
@@ -32,7 +54,25 @@ final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
 
     @NonNull
     @Override
-    public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        if (viewType == HEADER) {
+            return new RecyclerView.ViewHolder(LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_header, parent, false)) {};
+        }
+        if (viewType == AVATAR) {
+            View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_avatar, parent, false);
+            AvatarVH h = new AvatarVH(v);
+            v.setOnClickListener(x -> {
+                int p = h.getBindingAdapterPosition();
+                if (p != RecyclerView.NO_POSITION) click.on(items.get(p));
+            });
+            v.setOnFocusChangeListener((x, f) -> {
+                h.ring.setBackground(f ? x.getContext().getDrawable(R.drawable.focus_ring_round) : null);
+                h.name.setTextColor(x.getContext().getColor(f ? R.color.text : R.color.text_dim));
+                x.animate().scaleX(f ? 1.06f : 1f).scaleY(f ? 1.06f : 1f).setDuration(120).start();
+            });
+            return h;
+        }
         View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_card, parent, false);
         VH h = new VH(v);
         v.setOnClickListener(x -> {
@@ -54,8 +94,20 @@ final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
     }
 
     @Override
-    public void onBindViewHolder(@NonNull VH h, int position) {
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
         Object o = items.get(position);
+        if (o instanceof Header) {
+            ((TextView) holder.itemView).setText(((Header) o).text);
+            return;
+        }
+        if (o instanceof Offline) {
+            AvatarVH a = (AvatarVH) holder;
+            Twitch.Channel c = ((Offline) o).channel;
+            a.name.setText(Emojis.of(c.displayName));
+            Images.thumb(a.avatar, c.avatar, Util.dp(a.itemView.getContext(), 92));
+            return;
+        }
+        VH h = (VH) holder;
         h.resume.setVisibility(View.GONE);
         h.thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         int thumbPx = Util.dp(h.itemView.getContext(), 220);
@@ -114,6 +166,20 @@ final class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
 
     @Override
     public int getItemCount() { return items.size(); }
+
+    static final class AvatarVH extends RecyclerView.ViewHolder {
+        final View ring;
+        final ImageView avatar;
+        final TextView name;
+
+        AvatarVH(View v) {
+            super(v);
+            ring = v.findViewById(R.id.ring);
+            avatar = v.findViewById(R.id.avatar);
+            Util.round(avatar);
+            name = v.findViewById(R.id.name);
+        }
+    }
 
     static final class VH extends RecyclerView.ViewHolder {
         final AspectFrame frame;

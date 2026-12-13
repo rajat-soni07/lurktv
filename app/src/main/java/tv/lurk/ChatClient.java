@@ -54,7 +54,7 @@ public final class ChatClient extends WebSocketListener {
         w.send("PASS SCHMOOPIIE");
         w.send("NICK justinfan" + (10000 + new Random().nextInt(80000)));
         w.send("JOIN #" + channel);
-        App.ui(() -> listener.onStatus("Connected to chat"));
+        // Connected: nothing to say; the messages speak for themselves.
     }
 
     @Override
@@ -76,7 +76,7 @@ public final class ChatClient extends WebSocketListener {
         if (closed) return;
         int delay = backoff;
         backoff = Math.min(backoff * 2, 30);
-        App.ui(() -> listener.onStatus("Chat disconnected, retrying in " + delay + "s"));
+        App.ui(() -> listener.onStatus("Reconnecting…"));
         App.uiDelayed(() -> { if (!closed) connect(); }, delay * 1000L);
     }
 

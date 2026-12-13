@@ -80,6 +80,8 @@ public final class PlayerActivity extends Activity {
     private HlsMediaSource.Factory sourceFactory;
     private int candidate;
     private AdWatchDataSource.Factory adSource;
+    private VodChat vodChat;
+    private long lastSeekAt;
     private boolean swapNoted;
     private int retries;
     private boolean adBreak;
@@ -153,13 +155,13 @@ public final class PlayerActivity extends Activity {
 
 
         setupPlayer();
+        chatMode = Prefs.chatMode();
+        setupChat();
         if (isVod) {
-            chatMode = Prefs.CHAT_OFF;
             seekArea.setVisibility(View.VISIBLE);
+            pointsBar.setVisibility(View.GONE); // points come from live watching only
             loadStoryboard();
         } else {
-            chatMode = Prefs.chatMode();
-            setupChat();
             setupPoints();
         }
         applyChatMode();
@@ -211,7 +213,8 @@ public final class PlayerActivity extends Activity {
                     wasReady = true;
                 }
                 if (state == Player.STATE_BUFFERING && wasReady && autoQuality != null
-                        && System.currentTimeMillis() - lastQualityChange > 8000) stepDown(); // a switch rebuffers by itself
+                        && System.currentTimeMillis() - lastQualityChange > 8000
+                        && System.currentTimeMillis() - lastSeekAt > 10_000) stepDown(); // a switch or a seek rebuffers by itself
                 if (state == Player.STATE_ENDED && isVod) {
                     Prefs.setVodPosition(vodId, 0);
                     finish();
@@ -353,7 +356,6 @@ public final class PlayerActivity extends Activity {
         chatList.setItemAnimator(null);
         chatAdapter = new ChatAdapter(chatList, emotes);
         chatList.setAdapter(chatAdapter);
-        chatAdapter.status("Loading emotes…");
         App.bg(() -> {
             String id = channelId;
             if (id == null || id.isEmpty()) {
@@ -368,6 +370,15 @@ public final class PlayerActivity extends Activity {
             App.ui(() -> {
                 if (isFinishing()) return;
                 channelId = fid;
+                if (isVod) {
+                    // A past broadcast replays its own chat, in step with the video.
+                    vodChat = new VodChat(vodId, () -> player.getCurrentPosition(), new VodChat.Listener() {
+                        @Override public void onChat(ChatClient.Msg m) { chatAdapter.add(m); }
+                        @Override public void onReset() { chatAdapter.clear(null, null); }
+                    });
+                    vodChat.start();
+                    return;
+                }
                 chat = new ChatClient(login, new ChatClient.Listener() {
                     @Override public void onChat(ChatClient.Msg m) { chatAdapter.add(m); }
                     @Override public void onClear(String u, String m) { chatAdapter.clear(u, m); }
@@ -479,9 +490,15 @@ public final class PlayerActivity extends Activity {
         }
     }
 
-    private void seekStep(int dir, int repeat) {
+    /** The VOD's length: from the player once it knows, else from the VOD list. */
+    private long vodDuration() {
         long dur = player.getDuration();
-        if (dur == C.TIME_UNSET) return;
+        return dur != C.TIME_UNSET ? dur : getIntent().getIntExtra("length", 0) * 1000L;
+    }
+
+    private void seekStep(int dir, int repeat) {
+        long dur = vodDuration();
+        if (dur <= 0) return;
         long step = repeat < 4 ? 10_000 : repeat < 12 ? 30_000 : repeat < 24 ? 60_000 : 300_000;
         long base = pendingSeek >= 0 ? pendingSeek : player.getCurrentPosition();
         pendingSeek = Math.max(0, Math.min(dur - 1000, base + dir * step));
@@ -493,6 +510,7 @@ public final class PlayerActivity extends Activity {
 
     private void commitSeek() {
         if (pendingSeek < 0) return;
+        lastSeekAt = System.currentTimeMillis();
         player.seekTo(pendingSeek);
         pendingSeek = -1;
         updateSeek();
@@ -505,6 +523,43 @@ public final class PlayerActivity extends Activity {
         int width, height, cols, rows, count;
         double interval;
         final Map<Integer, Bitmap> sheets = new HashMap<>();
+        /** Called on the UI thread when a sheet arrives, so a waiting preview fills in. */
+        Runnable onLoaded;
+
+        /** Starts loading the sheet that covers {@code ms}, if it is not loaded or loading. */
+        void prefetch(long ms) {
+            if (interval <= 0 || cols == 0 || rows == 0) return;
+            int idx = (int) Math.min(count - 1, (ms / 1000.0) / interval);
+            load(idx / (cols * rows));
+        }
+
+        private void load(int sheet) {
+            if (sheets.containsKey(sheet) || sheet >= images.size()) return;
+            // Keep at most three sheets: each is a large image and the TV has little memory.
+            while (sheets.size() >= 3) {
+                Integer far = null;
+                for (Integer k : sheets.keySet()) if (far == null || Math.abs(k - sheet) > Math.abs(far - sheet)) far = k;
+                Bitmap old = sheets.remove(far);
+                if (old != null) old.recycle();
+            }
+            sheets.put(sheet, null);
+            String url = images.get(sheet);
+            App.bg(() -> {
+                try {
+                    byte[] bytes = Images.fetch(url);
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inPreferredConfig = Bitmap.Config.RGB_565;
+                    Bitmap bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, o);
+                    App.ui(() -> {
+                        if (!sheets.containsKey(sheet)) { if (bm != null) bm.recycle(); return; }
+                        sheets.put(sheet, bm);
+                        if (onLoaded != null) onLoaded.run();
+                    });
+                } catch (IOException ignored) {
+                    App.ui(() -> sheets.remove(sheet));
+                }
+            });
+        }
 
         Bitmap frameAt(long ms) {
             if (interval <= 0 || cols == 0 || rows == 0) return null;
@@ -513,18 +568,7 @@ public final class PlayerActivity extends Activity {
             int sheet = idx / perSheet, cell = idx % perSheet;
             Bitmap b = sheets.get(sheet);
             if (b == null) {
-                if (!sheets.containsKey(sheet) && sheet < images.size()) {
-                    sheets.put(sheet, null);
-                    String url = images.get(sheet);
-                    App.bg(() -> {
-                        try {
-                            byte[] bytes = Images.fetch(url);
-                            Bitmap bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                            App.ui(() -> sheets.put(sheet, bm));
-                        } catch (IOException ignored) {
-                        }
-                    });
-                }
+                load(sheet);
                 return null;
             }
             int x = (cell % cols) * width, y = (cell / cols) * height;
@@ -558,8 +602,14 @@ public final class PlayerActivity extends Activity {
                 String base = url.substring(0, url.lastIndexOf('/') + 1);
                 JSONArray imgs = pick.optJSONArray("images");
                 for (int i = 0; imgs != null && i < imgs.length(); i++) s.images.add(base + imgs.getString(i));
-                App.ui(() -> storyboard = s);
-            } catch (IOException | JSONException ignored) {
+                android.util.Log.i("LurkDiag", "storyboard " + s.images.size() + " sheets, " + s.cols + "x" + s.rows + " every " + s.interval + " s");
+                App.ui(() -> {
+                    s.onLoaded = this::updateSeek;
+                    storyboard = s;
+                    s.prefetch(player.getCurrentPosition());
+                });
+            } catch (IOException | JSONException e) {
+                android.util.Log.w("LurkDiag", "storyboard failed: " + e);
             }
         });
     }
@@ -643,7 +693,7 @@ public final class PlayerActivity extends Activity {
         int i = cur == null ? -1 : qs.indexOf(cur);
         if (i >= 0 && i + 1 < qs.size()) {
             setAuto(qs.get(i + 1));
-            showToast("Stream stalled, dropping to " + autoQuality.label);
+            android.util.Log.i("LurkDiag", "stalled, auto -> " + autoQuality.label);
         }
     }
 
@@ -689,33 +739,31 @@ public final class PlayerActivity extends Activity {
 
     private void buildMenu(int focus) {
         menu.removeAllViews();
-        if (!isVod) {
-            menuRow("Chat", new String[]{"Off", "Overlay", "Side panel"}[chatMode], () -> {
-                chatMode = (chatMode + 1) % 3;
-                Prefs.setChatMode(chatMode);
-                applyChatMode();
-            });
-        }
+        menuRow("Chat", new String[]{"Off", "Overlay", "Side panel"}[chatMode], () -> {
+            chatMode = (chatMode + 1) % 3;
+            Prefs.setChatMode(chatMode);
+            applyChatMode();
+        });
         menuRow("Quality", qualityLabel(), this::cycleQuality);
-        if (!isVod) {
-            menuRow("Chat width", Prefs.chatWidth() + "% of the screen", () -> {
+        menuRow("Chat width", Prefs.chatWidth() + "%", () -> {
                 Prefs.setChatWidth(Prefs.next(Prefs.chatWidth(), Prefs.WIDTHS));
                 applyChatMode();
             });
-            if (chatMode == Prefs.CHAT_OVERLAY) {
-                menuRow("Chat height", Prefs.chatHeight() == 100 ? "Full" : Prefs.chatHeight() + "%", () -> {
-                    Prefs.setChatHeight(Prefs.next(Prefs.chatHeight(), Prefs.HEIGHTS));
-                    applyChatMode();
-                });
-            }
-            menuRow("Chat opacity", Prefs.chatOpacity() + "%", () -> {
-                Prefs.setChatOpacity(Prefs.chatOpacity() >= 100 ? 20 : Prefs.chatOpacity() + 20);
+        if (chatMode == Prefs.CHAT_OVERLAY) {
+            menuRow("Chat height", Prefs.chatHeight() == 100 ? "Full" : Prefs.chatHeight() + "%", () -> {
+                Prefs.setChatHeight(Prefs.next(Prefs.chatHeight(), Prefs.HEIGHTS));
                 applyChatMode();
             });
-            menuRow("Chat text size", new String[]{"Small", "Medium", "Large"}[Prefs.chatSize()], () -> {
-                Prefs.setChatSize((Prefs.chatSize() + 1) % 3);
-                chatAdapter.applySize();
-            });
+        }
+        menuRow("Chat opacity", Prefs.chatOpacity() + "%", () -> {
+            Prefs.setChatOpacity(Prefs.chatOpacity() >= 100 ? 20 : Prefs.chatOpacity() + 20);
+            applyChatMode();
+        });
+        menuRow("Chat text size", new String[]{"Small", "Medium", "Large"}[Prefs.chatSize()], () -> {
+            Prefs.setChatSize((Prefs.chatSize() + 1) % 3);
+            chatAdapter.applySize();
+        });
+        if (!isVod) {
             menuRow("Past broadcasts", "›", () -> {
                 closeMenu();
                 startActivity(ChannelActivity.intent(this, login, name));
@@ -764,6 +812,22 @@ public final class PlayerActivity extends Activity {
     }
 
     // ---- Keys ----
+
+    /**
+     * The D-pad drives the player, not focus: without this a focusable view (the chat list)
+     * would take Left/Right for focus movement and seeking would do nothing.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        boolean dpad = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN;
+        if (dpad && !menuOpen()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) onKeyDown(code, e);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
 
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
@@ -891,6 +955,7 @@ public final class PlayerActivity extends Activity {
         App.cancelUi(showCover);
         App.cancelUi(hideCover);
         if (chat != null) chat.close();
+        if (vodChat != null) vodChat.stop();
         if (pointsWorker != null) pointsWorker.stop();
         Images.setAnimationHost(null);
         player.release();

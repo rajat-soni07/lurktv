@@ -6,7 +6,9 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import okhttp3.MediaType;
 import okhttp3.Request;
@@ -128,7 +130,15 @@ public final class Twitch {
      * device-login tokens, so the follow list comes from the web app's persisted ChannelFollows
      * query, and live status from an anonymous users(ids:) lookup in batches of 100.
      */
-    public static List<Stream> followedLive() throws IOException {
+    /** Live channels the user follows (most viewers first) and the offline ones (most recent follow first). */
+    public static final class Following {
+        public final List<Stream> live = new ArrayList<>();
+        public final List<Channel> offline = new ArrayList<>();
+    }
+
+    public static List<Stream> followedLive() throws IOException { return following().live; }
+
+    public static Following following() throws IOException {
         if (!Prefs.loggedIn()) throw new IOException("Sign in under Settings to see who you follow.");
         List<String> ids = new ArrayList<>();
         String cursor = null;
@@ -153,13 +163,14 @@ public final class Twitch {
         } catch (JSONException e) {
             throw new IOException(e);
         }
-        List<Stream> out = new ArrayList<>();
+        Following out = new Following();
+        Map<String, JSONObject> byId = new HashMap<>();
         for (int i = 0; i < ids.size(); i += 100) {
             JSONArray chunk = new JSONArray();
             for (String id : ids.subList(i, Math.min(ids.size(), i + 100))) chunk.put(id);
             JSONObject d;
             try {
-                d = gql("query($ids: [ID!]) { users(ids: $ids) { id login displayName profileImageURL(width: 70) "
+                d = gql("query($ids: [ID!]) { users(ids: $ids) { id login displayName profileImageURL(width: 150) "
                         + "stream { id title viewersCount previewImageURL(width: 640, height: 360) "
                         + "game { displayName } } } }", new JSONObject().put("ids", chunk), false);
             } catch (JSONException e) {
@@ -168,11 +179,24 @@ public final class Twitch {
             JSONArray users = d.optJSONArray("users");
             for (int j = 0; users != null && j < users.length(); j++) {
                 JSONObject u = users.optJSONObject(j);
-                if (u == null || u.optJSONObject("stream") == null) continue;
-                out.add(fromUser(u));
+                if (u != null) byId.put(u.optString("id"), u);
             }
         }
-        out.sort((a, b) -> b.viewers - a.viewers);
+        for (String id : ids) {
+            JSONObject u = byId.get(id);
+            if (u == null) continue;
+            if (u.optJSONObject("stream") != null) {
+                out.live.add(fromUser(u));
+            } else {
+                Channel c = new Channel();
+                c.id = id;
+                c.login = u.optString("login");
+                c.displayName = u.optString("displayName", c.login);
+                c.avatar = u.optString("profileImageURL");
+                out.offline.add(c);
+            }
+        }
+        out.live.sort((a, b) -> b.viewers - a.viewers);
         return out;
     }
 

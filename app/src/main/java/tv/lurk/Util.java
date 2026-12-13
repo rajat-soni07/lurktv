@@ -41,4 +41,14 @@ final class Util {
             return "";
         }
     }
+
+    /** Clips a view to a circle, whatever its background or image. */
+    static void round(android.view.View v) {
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(android.view.View view, android.graphics.Outline o) {
+                o.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        v.setClipToOutline(true);
+    }
 }
