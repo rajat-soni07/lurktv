@@ -88,7 +88,6 @@ final class AdSwapper {
             boolean ads = Playback.containsAds(mainText)
                     || (fakeAds && System.currentTimeMillis() - created > 20_000);
             if (!ads || !Prefs.adBlock()) {
-                Log.d(TAG, "serve main " + window(mainText));
                 return new Result(mainText, ads ? State.COVERED : State.CLEAN);
             }
             Log.i(TAG, "ad break on main copy (" + rendition + "), looking for a backup");
@@ -110,7 +109,6 @@ final class AdSwapper {
                     active = i;
                 }
                 String out = alignDiscontinuity(text);
-                Log.d(TAG, "serve " + BACKUPS[i][0] + " " + window(out));
                 return new Result(out, State.SWAPPED);
             } catch (IOException e) {
                 Log.w(TAG, BACKUPS[i][0] + " failed: " + e.getMessage());

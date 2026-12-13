@@ -51,6 +51,8 @@ final class AdWatchDataSource implements DataSource {
     private final AdSwapper swapper;
     private byte[] buffer;
     private int pos;
+    private static int segmentsLogged;
+    static void resetLog() { segmentsLogged = 0; }
     private Uri uri;
 
     AdWatchDataSource(DataSource.Factory upstreamFactory, DataSource upstream, Listener listener, AdSwapper swapper) {
@@ -71,13 +73,14 @@ final class AdWatchDataSource implements DataSource {
         boolean playlist = path != null && path.endsWith(".m3u8");
         if (!playlist) {
             buffer = null;
+            if (segmentsLogged < 3) { segmentsLogged++; PlayerActivity.mark("segment open " + uri.getLastPathSegment()); }
             return upstream.open(spec);
         }
         boolean master = host != null && host.contains("usher");
         String url = uri.toString();
         String text;
         if (master) {
-            text = read(spec);
+            text = preferredFirst(read(spec));
             if (swapper != null) swapper.onMaster(text);
         } else if (swapper != null && swapper.isMainMedia(url)) {
             String mainText = swapper.usingBackup() ? null : read(spec);
@@ -88,9 +91,44 @@ final class AdWatchDataSource implements DataSource {
             text = read(spec);
             listener.onAdState(Playback.containsAds(text) ? AdSwapper.State.COVERED : AdSwapper.State.CLEAN);
         }
+        PlayerActivity.mark((master ? "master" : "media") + " playlist served");
         buffer = text.getBytes(StandardCharsets.UTF_8);
         pos = 0;
         return buffer.length;
+    }
+
+    /**
+     * The player loads the first variant in the master playlist before it picks one, then loads the
+     * one it picked. Listing the likely pick first (the default quality, else 720p60) saves that
+     * extra round trip, about 1.5 s on this TV.
+     */
+    static String preferredFirst(String master) {
+        int q = Prefs.quality();
+        String[] lines = master.split("\n");
+        java.util.List<String> head = new java.util.ArrayList<>();
+        java.util.List<java.util.List<String>> variants = new java.util.ArrayList<>();
+        java.util.List<String> cur = null;
+        for (String l : lines) {
+            if (l.startsWith("#EXT-X-MEDIA:") || (l.startsWith("#EXT-X-STREAM-INF") && cur == null)) {
+                cur = new java.util.ArrayList<>();
+                variants.add(cur);
+            }
+            if (cur == null) { head.add(l); continue; }
+            cur.add(l);
+            if (!l.startsWith("#") && !l.trim().isEmpty()) cur = null;
+        }
+        int pick = -1;
+        for (int i = 0; i < variants.size() && pick < 0; i++) {
+            String v = String.join("\n", variants.get(i));
+            if (q > 0 ? v.contains("RESOLUTION=") && v.matches("(?s).*RESOLUTION=\\d+x" + q + "\\b.*")
+                      : v.contains("VIDEO=\"720p60\"")) pick = i;
+        }
+        if (pick <= 0) return master;
+        variants.add(0, variants.remove(pick));
+        StringBuilder sb = new StringBuilder();
+        for (String l : head) sb.append(l).append('\n');
+        for (java.util.List<String> v : variants) for (String l : v) sb.append(l).append('\n');
+        return sb.toString();
     }
 
     private String read(DataSpec spec) throws IOException {

@@ -27,7 +27,6 @@ import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.ui.PlayerView;
@@ -171,11 +170,15 @@ public final class PlayerActivity extends Activity {
     // ---- Playback ----
 
     private void setupPlayer() {
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent(Twitch.TV_UA)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(15_000);
+        // OkHttp keeps connections to Twitch's video servers open and reuses them (HTTP/2), which
+        // saves a TLS handshake per request on this slow CPU. Same pool as the rest of the app,
+        // but no disk cache: video segments must not fill it.
+        okhttp3.OkHttpClient videoClient = App.http().newBuilder().cache(null)
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build();
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http =
+                new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(videoClient)
+                        .setUserAgent(Twitch.TV_UA);
         adSource = new AdWatchDataSource.Factory(http, st -> App.ui(() -> onAdState(st)));
         sourceFactory = new HlsMediaSource.Factory(adSource).setAllowChunklessPreparation(true);
         // Calmer quality switching: go up only after 20 s of steady bandwidth, keep a 40% margin so a stream on the edge does not flap.
@@ -199,6 +202,7 @@ public final class PlayerActivity extends Activity {
             public void onPlaybackStateChanged(int state) {
                 loading.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (state == Player.STATE_READY) {
+                    mark("ready");
                     retries = 0;
                     if (!wasReady && Prefs.quality() == 0) {
                         App.cancelUi(autoPick);
@@ -242,7 +246,22 @@ public final class PlayerActivity extends Activity {
         });
     }
 
+    static long t0;
+    static void mark(String what) { android.util.Log.i("LurkTime", (System.currentTimeMillis() - t0) + " ms  " + what); }
+
+    /** Opens the TLS connection while the token is still being fetched. */
+    private static void preconnect(String url) {
+        App.http().newCall(new okhttp3.Request.Builder().url(url).head().build()).enqueue(new okhttp3.Callback() {
+            @Override public void onFailure(@androidx.annotation.NonNull okhttp3.Call c, @androidx.annotation.NonNull java.io.IOException e) {}
+            @Override public void onResponse(@androidx.annotation.NonNull okhttp3.Call c, @androidx.annotation.NonNull okhttp3.Response r) { r.close(); }
+        });
+    }
+
     private void start() {
+        t0 = System.currentTimeMillis();
+        if (!isVod) preconnect("https://usher.ttvnw.net/");
+        AdWatchDataSource.resetLog();
+        mark("start");
         swapNoted = false;
         loading.setVisibility(View.VISIBLE);
         App.bg(() -> {
@@ -256,6 +275,7 @@ public final class PlayerActivity extends Activity {
                     });
                 } else {
                     Object[] r = Playback.pickLive(login, -1);
+                    mark("playlist url");
                     AdSwapper swapper = new AdSwapper(login);
                     swapper.warmUp();
                     App.ui(() -> {
